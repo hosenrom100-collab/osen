@@ -32,7 +32,7 @@ interface Props {
   userId?: string;
   onClose: () => void;
   onSaved: (undo?: () => Promise<void>) => void; // `undo` puts the session back exactly as it was before this save
-  onEditSeries?: (workshopId: string) => void;
+  onEditWorkshop?: (workshopId: string) => void;
   onDuplicate?: (s: Session) => void;
   /** Opens the session's attendance (shown to staff, for sessions that have participants). */
   onMarkAttendance?: (s: Session) => void;
@@ -44,15 +44,16 @@ const Section = ({ label, children }: { label: string; children: React.ReactNode
 );
 
 /** The way out of "this one session" into "the whole workshop": same place, clearly labelled. */
-function WholeWorkshop({ name, id, onEditSeries }: { name: string; id: string; onEditSeries?: (id: string) => void }) {
+function WholeWorkshop({ name, id, onEditWorkshop }: { name: string; id: string; onEditWorkshop?: (id: string) => void }) {
   return (
     <section className="rounded-xl border border-[var(--border)] bg-[var(--foreground)]/[0.025] p-3.5">
       <h3 className="text-sm font-bold">כל הסדנה: {name}</h3>
       <p className="text-xs text-[var(--foreground)]/60 mt-0.5 leading-relaxed">הפעולות למעלה חלות על המפגש הזה בלבד. כאן משנים את כל המפגשים של הסדנה, בכל השבועות.</p>
       <div className="mt-2.5 flex flex-wrap gap-2">
-        {onEditSeries && <button type="button" onClick={() => onEditSeries(id)} className={btnGhost}>ימים ושעות קבועים</button>}
-        <Link href={`/admin/workshops?duplicate=${id}`} onClick={rememberBack} className={`${btnGhost} inline-flex items-center`}>שכפל סדנה למחזור חדש</Link>
-        <Link href={`/admin/workshops/${id}`} onClick={rememberBack} className={`${btnGhost} inline-flex items-center`}>כל פרטי הסדנה (שם, תאריכים, צוות, משתתפים) ←</Link>
+        {onEditWorkshop
+          ? <button type="button" onClick={() => onEditWorkshop(id)} className={btnGhost}>עריכת כל הסדנה (ימים, שעות, צוות, משתתפים)</button>
+          : <Link href={`/admin/workshops/${id}`} onClick={rememberBack} className={`${btnGhost} inline-flex items-center`}>כל פרטי הסדנה ←</Link>}
+        <Link href={`/admin/workshops?duplicate=${id}`} onClick={rememberBack} className={`${btnGhost} inline-flex items-center`}>שכפל למחזור חדש</Link>
       </div>
     </section>
   );
@@ -61,7 +62,7 @@ function WholeWorkshop({ name, id, onEditSeries }: { name: string; id: string; o
 const quickCls = "rounded-lg border border-[var(--border)] px-3 py-2.5 text-sm font-semibold hover:bg-[var(--foreground)]/5 disabled:opacity-50 transition-colors";
 const sameSet = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join();
 
-export function SessionEditor({ session, extra, workshops, staff, locations, types = [], canEdit, warnings, participants = [], participantIds = [], transferTargets = [], groupNames = [], accent, busyFor, userId, onClose, onSaved, onEditSeries, onDuplicate, onMarkAttendance }: Props) {
+export function SessionEditor({ session, extra, workshops, staff, locations, types = [], canEdit, warnings, participants = [], participantIds = [], transferTargets = [], groupNames = [], accent, busyFor, userId, onClose, onSaved, onEditWorkshop, onDuplicate, onMarkAttendance }: Props) {
   const isExtra = !session || session.kind === "extra";
   const ch = session?.change;
   // The change document as it was when this editor opened, so a save can be taken back.
@@ -347,7 +348,7 @@ export function SessionEditor({ session, extra, workshops, staff, locations, typ
               : <button onClick={() => setConfirmDelete(true)} className="mt-3 block text-sm text-[#b42318] underline">{oneTimeEvent ? "מחק את האירוע לגמרי" : "מחק את המפגש לגמרי"}</button>)}
           </div>
         )}
-        {canEdit && <WholeWorkshop name={session.workshopName} id={session.workshopId} onEditSeries={isExtra ? undefined : onEditSeries} />}
+        {canEdit && <WholeWorkshop name={session.workshopName} id={session.workshopId} onEditWorkshop={onEditWorkshop} />}
       </Dialog>
     );
   }
@@ -447,7 +448,7 @@ export function SessionEditor({ session, extra, workshops, staff, locations, typ
         <label className={labelCls}>הערה (מוצגת ביומן)</label>
         <textarea rows={2} className={fieldCls} value={note} onChange={e => setNote(e.target.value)} />
       </div>
-      {canEdit && session && <WholeWorkshop name={session.workshopName} id={session.workshopId} onEditSeries={isExtra ? undefined : onEditSeries} />}
+      {canEdit && session && <WholeWorkshop name={session.workshopName} id={session.workshopId} onEditWorkshop={onEditWorkshop} />}
     </Dialog>
   );
 }

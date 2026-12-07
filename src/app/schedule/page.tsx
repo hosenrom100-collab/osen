@@ -34,6 +34,7 @@ import { CopyScheduleDialog } from "@/components/workshops/CopyScheduleDialog";
 import { EventPrefill, NewEventDialog } from "@/components/workshops/NewEventDialog";
 import { monthGridDates, rangeDates, toISO, weekDates, weekStartOf, shortDate, dayOf } from "@/lib/workshops/dates";
 import { MonthGrid } from "@/components/workshops/MonthGrid";
+import { WorkshopPanel } from "@/components/workshops/WorkshopPanel";
 import { Closure, DAY_FULL, DAY_SHORT, Program, Session, STAFF_ROLES, canMarkSessionAttendance } from "@/lib/workshops/types";
 import { instructorsLine, isBreakfast, withDuties } from "@/lib/workshops/duties";
 import { DutyDialog } from "@/components/workshops/DutyDialog";
@@ -151,6 +152,7 @@ export default function SchedulePage() {
   const [showChanges, setShowChanges] = useState(false);
   const [showClosures, setShowClosures] = useState(false);
   const [series, setSeries] = useState<{ id?: string } | null>(null);
+  const [workshopPanel, setWorkshopPanel] = useState<string | null>(null); // the whole-workshop panel
   const [publishing, setPublishing] = useState(false);
 
   // Saved filter picks may point at programs/groups that no longer exist.
@@ -692,7 +694,7 @@ export default function SchedulePage() {
               clashesAt({ staffIds: [staffId], date, start, end, ignoreWorkshopId: workshopId }, all, absences, roomOf).staff.get(staffId)}
             warnings={editing.session ? warnings.get(editing.session.id) || [] : []}
             userId={user?.uid} onClose={() => setEditing(null)}
-            onEditSeries={id => { setEditing(null); setSeries({ id }); }}
+            onEditWorkshop={id => { setEditing(null); setWorkshopPanel(id); }}
             onDuplicate={s => { setEditing(null); setCreating({ date: s.date, programId: s.programId, prefill: { name: s.workshopName, kind: s.activity, groupIds: s.groupIds, start: s.start, end: s.end, locationId: s.locationId, staffIds: s.staffIds } }); }}
             onMarkAttendance={canMarkAttendance ? (s => { setEditing(null); setAttending(s); }) : undefined}
             onSaved={undo => { setEditing(null); if (undo) setToast({ text: "השינוי נשמר", undo: async () => { await undo(); load(); } }); load(); }}
@@ -730,6 +732,10 @@ export default function SchedulePage() {
           </Dialog>
         )}
 
+        {workshopPanel && (
+          <WorkshopPanel id={workshopPanel} refs={refs} types={types} workshops={workshops}
+            onClose={() => setWorkshopPanel(null)} onSaved={() => { setWorkshopPanel(null); load(); }} />
+        )}
         {series && (
           <SeriesDays workshops={workshops} initialId={series.id} programs={refs.programs} groups={refs.groups} locations={refs.locations}
             onClose={() => setSeries(null)} onSaved={() => { setSeries(null); load(); }} />
