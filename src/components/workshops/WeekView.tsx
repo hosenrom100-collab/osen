@@ -196,23 +196,32 @@ function Peek({ s, f, rect, c, accent }: { s: Session; f: ReturnType<typeof fact
  * Several activities at the same time in a lane too narrow to show them side by side (a busy group in week view):
  * one card for the lane, one line per activity (colour, name, hours), each opening its session.
  */
-function BundleCard({ list, c }: { list: Session[]; c: Common }) {
+function BundleCard({ list, c, roomy, groups }: { list: Session[]; c: Common; roomy: boolean; groups: boolean }) {
   const sorted = [...list].sort((a, b) => a.start.localeCompare(b.start) || a.workshopName.localeCompare(b.workshopName, "he"));
   return (
-    <div className="h-full w-full overflow-y-auto rounded-md border border-[var(--cal-frame)] bg-white/95 shadow-[0_1px_2px_rgba(0,0,0,0.05)] p-0.5 flex flex-col gap-0.5"
+    <div className="h-full w-full overflow-y-auto rounded-md border border-[var(--cal-frame)] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05)] p-0.5 flex flex-col gap-0.5"
       role="group" aria-label={`${list.length} פעילויות באותו זמן`}>
       {sorted.map(s => {
         const t = hueStyle(c.hueOf(s));
         const warn = c.warnings.get(s.id);
         const gone = s.kind === "cancelled";
+        const room = c.roomOf(s.locationId);
+        const who = s.staffIds.map(c.nameOf).filter(n => n && n !== "—").join(", ");
+        const grp = groups && s.groupIds.length ? c.groupsOf(s.groupIds) : "";
+        const detail = [room, who, grp].filter(Boolean).join(" · ");
         return (
           <button key={s.id} onClick={() => c.onOpen(s)} onMouseEnter={() => c.onHover?.(s)} onMouseLeave={() => c.onHover?.(null)}
-            title={`${s.start}–${s.end} ${s.workshopName}${c.roomOf(s.locationId) ? ` · ${c.roomOf(s.locationId)}` : ""}`}
+            title={[`${s.workshopName}`, `${s.start}–${s.end}`, room && `מרחב: ${room}`, who && `מעבירים: ${who}`, grp && `קבוצות: ${grp}`, warn?.join(", ")].filter(Boolean).join("\n")}
             style={{ backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar }}
-            className={`shrink-0 flex items-center gap-1 min-w-0 w-full rounded-[4px] border-s-[3px] px-1 py-[1px] text-[11.5px] leading-tight text-start hover:brightness-95 ${c.dim(s) ? "opacity-30" : ""}`}>
-            <span className={`truncate font-bold flex-1 min-w-0 ${gone ? "line-through opacity-60" : ""}`}>{s.workshopName}</span>
-            <span className="shrink-0 tabular-nums opacity-75">{s.start}</span>
-            {warn && !gone && <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-[var(--cal-now)]" />}
+            className={`shrink-0 block min-w-0 w-full rounded-[4px] border-s-[3px] px-1.5 py-[2px] text-start hover:brightness-95 ${c.dim(s) ? "opacity-30" : ""}`}>
+            <span className="flex items-center gap-1 min-w-0 text-[12px] leading-tight">
+              <span className={`truncate flex-1 min-w-0 ${gone ? "line-through opacity-60" : ""}`}>
+                <b>{s.workshopName}</b>{!roomy && detail && <span className="text-[11px] text-[var(--cal-muted)]"> · {detail}</span>}
+              </span>
+              {warn && !gone && <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-[var(--cal-now)]" />}
+              <bdi dir="ltr" className="shrink-0 tabular-nums opacity-75 text-[11px]">{roomy ? `${s.start}–${s.end}` : s.start}</bdi>
+            </span>
+            {roomy && detail && <span className="block truncate text-[11px] leading-tight text-[var(--cal-muted)]">{detail}</span>}
           </button>
         );
       })}
@@ -227,24 +236,26 @@ const MIN_CARD_PX = 84;
 function bundlesFor(l: DayLanes, trackPx: number): { members: Placed[]; rLo: number; rHi: number }[] {
   if (!trackPx || l.lanes < 2) return [];
   const u = l.laneLabels ? (l.unit ?? 1) : l.lanes;
-  const regionOf = (p: Placed) => (Math.floor(p.lane / u) === Math.floor((p.lane + p.span - 1) / u) ? Math.floor(p.lane / u) : -1);
+  const region = (p: Placed): [number, number] => [Math.floor(p.lane / u), Math.floor((p.lane + p.span - 1) / u)];
   const touch = (a: Placed, b: Placed) => a.s.start < b.s.end && b.s.start < a.s.end;
-  // Only cards inside one region (one group): a joint card keeps its place across its groups.
-  const narrow = l.placed.filter(p => p.span * trackPx < MIN_CARD_PX && !p.s.band && regionOf(p) >= 0);
+  const narrow = l.placed.filter(p => p.span * trackPx < MIN_CARD_PX && !p.s.band);
   const out: { members: Placed[]; rLo: number; rHi: number }[] = [];
   const used = new Set<string>();
   for (const seed of narrow) {
     if (used.has(seed.s.id)) continue;
-    const r = regionOf(seed);
     const members = [seed]; used.add(seed.s.id);
+    let [rLo, rHi] = region(seed);
+    // Grow: any card at the same time inside the bundle's lanes would sit under it, so it joins the list.
     for (let grew = true; grew;) {
       grew = false;
-      for (const p of narrow) {
-        if (used.has(p.s.id) || regionOf(p) !== r || !members.some(m => touch(m, p))) continue;
-        members.push(p); used.add(p.s.id); grew = true;
+      for (const p of l.placed) {
+        if (used.has(p.s.id) || p.s.band) continue;
+        const [a, b] = region(p);
+        if (a > rHi || b < rLo || !members.some(m => touch(m, p))) continue;
+        members.push(p); used.add(p.s.id); rLo = Math.min(rLo, a); rHi = Math.max(rHi, b); grew = true;
       }
     }
-    if (members.length > 1) out.push({ members, rLo: r, rHi: r });
+    if (members.length > 1) out.push({ members, rLo, rHi });
     else used.delete(seed.s.id);
   }
   return out;
@@ -339,8 +350,6 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
   const justDragged = useRef(false);
   const all = columns.flatMap(col => col.sessions);
   const { times, covered, rowOf } = linearRows(all);
-  const rowPx = (hourPx * LINEAR_STEP) / 60;
-  const PX_PER_MIN = hourPx / 60;
   const pref = new Map<string, number>(Object.entries(laneHints || {})); // workshop → lane, shared by all days so it stays on one side
   const laid: DayLanes[] = columns.map(col =>
     col.laneMode === "frames" && col.frames ? laneByFrame(col.sessions, col.frames.labels, col.frames.frameOf)
@@ -350,6 +359,16 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
   const colPx = gridW ? (gridW - 44) / Math.max(columns.length, 1) : 0;
   const bundles = laid.map(l => bundlesFor(l, colPx / l.lanes));
   const bundled = new Set(bundles.flat().flatMap(b => b.members.map(m => m.s.id)));
+  // A list needs about 34px a line to show its details: the grid grows taller (up to a limit) until every list fits.
+  const LINE = 34, MAX_HOUR = 132;
+  const need = Math.max(0, ...bundles.flat().map(b => {
+    const ss = b.members.map(m => m.s);
+    const mins = toMin(ss.reduce((x, y) => (y.end > x ? y.end : x), "00:00")) - toMin(ss.reduce((x, y) => (y.start < x ? y.start : x), "99:99"));
+    return mins > 0 ? (ss.length * LINE * 60) / mins : 0;
+  }));
+  const effHour = Math.round(Math.max(hourPx, Math.min(MAX_HOUR, need)));
+  const rowPx = (effHour * LINEAR_STEP) / 60;
+  const PX_PER_MIN = effHour / 60;
   const HDR = hasLabels ? 2 : 1;
 
   // Track positions: column 1 = hour labels, then `lanes` tracks per day.
@@ -599,7 +618,8 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
                 return (
                   <div key={`b${list[0].id}`} className="relative z-[2] hover:z-[18] min-w-0 p-0.5"
                     style={{ gridRow: `${HDR + 1 + from} / ${HDR + 1 + Math.max(to, from + 1)}`, gridColumn: `${c1 + b.rLo * u} / span ${(b.rHi - b.rLo + 1) * u}` }}>
-                    <BundleCard list={list} c={c} />
+                    <BundleCard list={list} c={c} groups={b.rHi > b.rLo || !l.laneLabels}
+                      roomy={((toMin(list.reduce((x, y) => (y.end > x ? y.end : x), "00:00")) - toMin(list.reduce((x, y) => (y.start < x ? y.start : x), "99:99"))) * PX_PER_MIN) / list.length >= LINE} />
                   </div>
                 );
               })}
