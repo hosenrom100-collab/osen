@@ -19,7 +19,7 @@ export function ProgramScheduleSettings({ program, groups, locations, types, onC
   program: Program; groups: Group[]; locations: { id: string; name: string }[]; types: ActivityType[]; onClose: () => void; onSaved: () => void;
 }) {
   const blockTypes = types.filter(t => t.band && !t.archived);
-  const [laneMode, setLaneMode] = useState<"groups" | "auto">(program.laneMode === "auto" ? "auto" : "groups");
+  const [laneMode] = useState<"groups" | "auto">(program.laneMode === "auto" ? "auto" : "groups");
   const [hue, setHue] = useState(programHue(program));
   const [shortName, setShortName] = useState(program.shortName || "");
   const [blocks, setBlocks] = useState<DailyBlock[]>((program.dailyBlocks || []).map(b => ({ ...b })));
@@ -80,16 +80,6 @@ export function ProgramScheduleSettings({ program, groups, locations, types, onC
           ))}
         </div>
       </div>
-
-      {progGroups.length > 1 && (
-        <div>
-          <label className={labelCls}>תצוגת הקבוצות ביומן</label>
-          <select className={fieldCls} value={laneMode} onChange={e => setLaneMode(e.target.value as typeof laneMode)}>
-            <option value="groups">עמודה קבועה לכל קבוצה (ברירת מחדל)</option>
-            <option value="auto">עמודות לקבוצות רק בשבוע שבו הן פועלות באותן שעות</option>
-          </select>
-        </div>
-      )}
 
       {progGroups.length > 1 && (
         <div>

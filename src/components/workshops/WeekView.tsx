@@ -6,7 +6,7 @@ import { dutyText } from "@/lib/workshops/duties";
 import { dayOf, fromMin as fmtMin, shortDate, toMin } from "@/lib/workshops/dates";
 import { MapPin, Plus } from "lucide-react";
 import { hueStyle } from "@/lib/workshops/colors";
-import { DayLanes, LINEAR_STEP, Placed, laneByFrame, laneByGroup, laneStable, linearRows } from "@/lib/workshops/lanes";
+import { LINEAR_STEP, linearRows, packDay } from "@/lib/workshops/lanes";
 import { guestIdsOf } from "@/lib/workshops/transferCore";
 
 export interface Row { id: string; label: string; hue?: number; match: (s: Session) => boolean; closedReason: (date: string) => string | undefined }
@@ -137,7 +137,7 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
           </span>
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs md:text-[11.5px] tabular-nums">
-          <bdi dir="ltr" className="font-semibold text-[var(--cal-muted)]">{s.start}–{s.end}</bdi>
+          <bdi dir="ltr" className="font-semibold whitespace-nowrap text-[var(--cal-muted)]">{s.start}<span className="hidden @[6.5rem]:inline">–{s.end}</span></bdi>
           {s.kind === "cancelled" && <span className="font-bold text-[#b42318]">בוטל</span>}
           {showRoom && (
             <span className="inline-flex items-center gap-1 max-w-full px-1.5 rounded bg-white/80 font-bold" style={{ color: t.ink }}>
@@ -192,85 +192,18 @@ function Peek({ s, f, rect, c, accent }: { s: Session; f: ReturnType<typeof fact
 }
 
 /** Fixed daily entries (lunch, break, transport): a quiet hatched band, not a card. */
-/**
- * Several activities at the same time in a lane too narrow to show them side by side (a busy group in week view):
- * one card for the lane, one line per activity (colour, name, hours), each opening its session.
- */
-function BundleCard({ list, c, roomy, groups }: { list: Session[]; c: Common; roomy: boolean; groups: boolean }) {
-  const sorted = [...list].sort((a, b) => a.start.localeCompare(b.start) || a.workshopName.localeCompare(b.workshopName, "he"));
-  return (
-    <div className="h-full w-full overflow-y-auto rounded-md border border-[var(--cal-frame)] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05)] p-0.5 flex flex-col gap-0.5"
-      role="group" aria-label={`${list.length} פעילויות באותו זמן`}>
-      {sorted.map(s => {
-        const t = hueStyle(c.hueOf(s));
-        const warn = c.warnings.get(s.id);
-        const gone = s.kind === "cancelled";
-        const room = c.roomOf(s.locationId);
-        const who = s.staffIds.map(c.nameOf).filter(n => n && n !== "—").join(", ");
-        const grp = groups && s.groupIds.length ? c.groupsOf(s.groupIds) : "";
-        const detail = [room, who, grp].filter(Boolean).join(" · ");
-        return (
-          <button key={s.id} onClick={() => c.onOpen(s)} onMouseEnter={() => c.onHover?.(s)} onMouseLeave={() => c.onHover?.(null)}
-            title={[`${s.workshopName}`, `${s.start}–${s.end}`, room && `מרחב: ${room}`, who && `מעבירים: ${who}`, grp && `קבוצות: ${grp}`, warn?.join(", ")].filter(Boolean).join("\n")}
-            style={{ backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar }}
-            className={`shrink-0 block min-w-0 w-full rounded-[4px] border-s-[3px] px-1.5 py-[2px] text-start hover:brightness-95 ${c.dim(s) ? "opacity-30" : ""}`}>
-            <span className="flex items-center gap-1 min-w-0 text-[12px] leading-tight">
-              <span className={`truncate flex-1 min-w-0 ${gone ? "line-through opacity-60" : ""}`}>
-                <b>{s.workshopName}</b>{!roomy && detail && <span className="text-[11px] text-[var(--cal-muted)]"> · {detail}</span>}
-              </span>
-              {warn && !gone && <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-[var(--cal-now)]" />}
-              <bdi dir="ltr" className="shrink-0 tabular-nums opacity-75 text-[11px]">{roomy ? `${s.start}–${s.end}` : s.start}</bdi>
-            </span>
-            {roomy && detail && <span className="block truncate text-[11px] leading-tight text-[var(--cal-muted)]">{detail}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Below this width a card cannot show a name: such cards are gathered into a BundleCard. */
-const MIN_CARD_PX = 84;
-
-/** Narrow side-by-side cards that touch in time and share a lane region become one bundle. */
-function bundlesFor(l: DayLanes, trackPx: number): { members: Placed[]; rLo: number; rHi: number }[] {
-  if (!trackPx || l.lanes < 2) return [];
-  const u = l.laneLabels ? (l.unit ?? 1) : l.lanes;
-  const region = (p: Placed): [number, number] => [Math.floor(p.lane / u), Math.floor((p.lane + p.span - 1) / u)];
-  const touch = (a: Placed, b: Placed) => a.s.start < b.s.end && b.s.start < a.s.end;
-  const narrow = l.placed.filter(p => p.span * trackPx < MIN_CARD_PX && !p.s.band);
-  const out: { members: Placed[]; rLo: number; rHi: number }[] = [];
-  const used = new Set<string>();
-  for (const seed of narrow) {
-    if (used.has(seed.s.id)) continue;
-    const members = [seed]; used.add(seed.s.id);
-    let [rLo, rHi] = region(seed);
-    // Grow: any card at the same time inside the bundle's lanes would sit under it, so it joins the list.
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const p of l.placed) {
-        if (used.has(p.s.id) || p.s.band) continue;
-        const [a, b] = region(p);
-        if (a > rHi || b < rLo || !members.some(m => touch(m, p))) continue;
-        members.push(p); used.add(p.s.id); rLo = Math.min(rLo, a); rHi = Math.max(rHi, b); grew = true;
-      }
-    }
-    if (members.length > 1) out.push({ members, rLo, rHi });
-    else used.delete(seed.s.id);
-  }
-  return out;
-}
-
 function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boolean; tight?: boolean }) {
   const g = groups || c.showGroups || s.groupIds.length ? c.groupsOf(s.groupIds) : "";
   const room = c.roomOf(s.locationId);
   return (
     <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
       style={{ backgroundImage: "repeating-linear-gradient(135deg, rgba(43,33,27,0.04) 0 6px, transparent 6px 12px)" }}
-      className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight truncate" : ""} bg-[var(--cal-ink)]/[0.04] text-[var(--cal-muted)] text-xs md:text-[11.5px] ${c.dim(s) ? "opacity-30" : ""}`}>
+      className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight py-0" : ""} bg-[var(--cal-ink)]/[0.04] text-[var(--cal-muted)] text-xs md:text-[11.5px] ${c.dim(s) ? "opacity-30" : ""}`}>
+      {tight ? <span className="flex items-center gap-1.5 h-full min-w-0"><span className="truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span> : <>
       <bdi dir="ltr" className="font-semibold tabular-nums">{s.start}–{s.end}</bdi>{" "}
       <span className="font-semibold line-clamp-2">{s.workshopName}{g ? ` · ${g}` : ""}{room ? ` · ${room}` : ""}</span>
       {s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
+      </>}
     </button>
   );
 }
@@ -298,21 +231,13 @@ export interface Column {
   sessions: Session[];
   today?: boolean;
   hue?: number;                       // the colour of the frame this column is (a program or group in day view): tints it and marks its header
-  laneMode: "groups" | "frames" | "stable";
-  frames?: { labels: string[]; hues: (number | undefined)[]; frameOf: (s: Session) => number[]; subs?: (string | undefined)[]; starts?: boolean[] }; // lane per frame (e.g. per program) when laneMode is "frames"
-  groupIds?: string[];                // lane order when laneMode is "groups"
-  showGroups?: boolean;               // name the group on each card (when lanes do not already)
+  showGroups?: boolean;               // name the group on each card even when the column holds one group
   onAdd?: (start?: string, end?: string) => void; // the clicked time (or the dragged range), rounded to 15 minutes
 }
 
-/**
- * One timetable for every column. The rows are the distinct start/end times of everything on screen, so a given
- * time sits on the same horizontal line in every column, rows grow to fit their content, and stretches with no
- * activity collapse. Parallel sessions sit in lanes that stay the same from day to day.
- */
 export interface DragApi {
   can: (s: Session) => boolean;
-  onDrop: (s: Session, to: { date: string; start: string; end: string; lane?: number }, copy?: boolean) => void;
+  onDrop: (s: Session, to: { date: string; start: string; end: string }, copy?: boolean) => void;
   conflict: (s: Session, to: { date: string; start: string; end: string }) => string | undefined;
 }
 
@@ -326,73 +251,41 @@ interface DragState {
   s: Session; mode: "move" | "resize"; x0: number; y0: number; started: boolean;
   grab: number;          // minutes between the session start and the time under the pointer when grabbing
   x: number; y: number;
-  to: { date: string; start: string; end: string; col: number; lane?: number } | null;
+  to: { date: string; start: string; end: string; col: number } | null;
 }
 
-export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: dragApi, laneHints, hourPx = 60, ...c }: Common & {
+/**
+ * The desktop timetable, laid out as Google Calendar does: one linear time axis shared by every column, each column
+ * one track of equal width, and sessions that overlap in time sharing the width side by side (see packDay). Quiet
+ * bands (breaks, meals) lie behind the cards across the whole column.
+ */
+export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx = 60, ...c }: Common & {
   columns: Column[]; mode: Mode; groupName: (id: string) => string; laneMin: number; corner?: string; drag?: DragApi;
-  laneHints?: Record<string, number>; // workshop → remembered side
   hourPx?: number;                    // height of one hour (zoom)
 }) {
   const now = useNowMinutes();
   const gridRef = useRef<HTMLDivElement>(null);
-  // The grid's width, to know when side-by-side cards get too narrow to read.
-  const [gridW, setGridW] = useState(0);
-  useEffect(() => {
-    const el = gridRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setGridW(Math.round(e.contentRect.width)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const justDragged = useRef(false);
   const all = columns.flatMap(col => col.sessions);
-  const { times, covered, rowOf } = linearRows(all);
-  const pref = new Map<string, number>(Object.entries(laneHints || {})); // workshop → lane, shared by all days so it stays on one side
-  const laid: DayLanes[] = columns.map(col =>
-    col.laneMode === "frames" && col.frames ? laneByFrame(col.sessions, col.frames.labels, col.frames.frameOf)
-      : col.laneMode === "groups" && col.groupIds?.length ? laneByGroup(col.sessions, col.groupIds, groupName) : laneStable(col.sessions, pref));
-  const hasLabels = laid.some(l => l.laneLabels);
-  // Every column gets the same share of the width (see `cols`), cut into its own tracks.
-  const colPx = gridW ? (gridW - 44) / Math.max(columns.length, 1) : 0;
-  const bundles = laid.map(l => bundlesFor(l, colPx / l.lanes));
-  const bundled = new Set(bundles.flat().flatMap(b => b.members.map(m => m.s.id)));
-  // A list needs about 34px a line to show its details: the grid grows taller (up to a limit) until every list fits.
-  const LINE = 34, MAX_HOUR = 132;
-  const need = Math.max(0, ...bundles.flat().map(b => {
-    const ss = b.members.map(m => m.s);
-    const mins = toMin(ss.reduce((x, y) => (y.end > x ? y.end : x), "00:00")) - toMin(ss.reduce((x, y) => (y.start < x ? y.start : x), "99:99"));
-    return mins > 0 ? (ss.length * LINE * 60) / mins : 0;
-  }));
-  const effHour = Math.round(Math.max(hourPx, Math.min(MAX_HOUR, need)));
-  const rowPx = (effHour * LINEAR_STEP) / 60;
-  const PX_PER_MIN = effHour / 60;
-  const HDR = hasLabels ? 2 : 1;
+  const { times } = linearRows(all);
+  const t0 = times[0];
+  const PX_PER_MIN = hourPx / 60;
+  const rowPx = (hourPx * LINEAR_STEP) / 60;
+  const HDR = 1;
+  // Google layout: each column is one track; quiet bands (breaks, meals) lie behind, everything else is packed.
+  const packed = columns.map(col => packDay(col.sessions.filter(s => !s.band)));
+  // Name the group on cards when one column holds sessions of several groups (they no longer get lanes of their own).
+  const mixed = columns.map(col => col.showGroups || new Set(col.sessions.flatMap(s => s.groupIds)).size > 1);
 
-  // Track positions: column 1 = hour labels, then `lanes` tracks per day.
-  const starts: number[] = [];
-  let cursor = 2;
-  laid.forEach(l => { starts.push(cursor); cursor += l.lanes; });
-  const cols = `2.75rem ${laid.map(l => `repeat(${l.lanes}, minmax(${(l.placed.length ? laneMin : 4.5) * (l.minLanes ?? l.lanes) / l.lanes}rem, ${1 / l.lanes}fr))`).join(" ")}`; // every column gets the same share of the width, however many cards stand side by side in it
-  const rows = [
-    "auto", ...(hasLabels ? ["auto"] : []),
-    `repeat(${times.length - 1}, ${rowPx}px)`,
-  ].join(" ");
+  const cols = `2.75rem repeat(${columns.length}, minmax(${laneMin}rem, 1fr))`;
+  const rows = `auto repeat(${times.length - 1}, ${rowPx}px)`;
 
-  // Pointer → clock time, through the row rectangles actually on screen (rows are not linear in time).
+  // Pointer → clock time (rows are linear: one every 5 minutes).
   const timeAt = (y: number): number | null => {
-    const els = gridRef.current?.querySelectorAll<HTMLElement>("[data-trow]");
-    if (!els || !els.length) return null;
-    const first = els[0].getBoundingClientRect(), last = els[els.length - 1].getBoundingClientRect();
-    if (y < first.top) return times[0] - (first.top - y) / PX_PER_MIN;
-    if (y >= last.bottom) return times[times.length - 1] + (y - last.bottom) / PX_PER_MIN;
-    for (let i = 0; i < els.length; i++) {
-      const r = els[i].getBoundingClientRect();
-      if (y >= r.top && y < r.bottom) return times[i] + ((y - r.top) / r.height) * (times[i + 1] - times[i]);
-    }
-    return null;
+    const first = gridRef.current?.querySelector<HTMLElement>("[data-trow='0']")?.getBoundingClientRect();
+    return first ? t0 + (y - first.top) / PX_PER_MIN : null;
   };
   const colAt = (x: number): number => {
     const heads = [...(gridRef.current?.querySelectorAll<HTMLElement>("[data-col]") || [])];
@@ -403,19 +296,6 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
       if (d < bestD) { bestD = d; best = Number(h.dataset.col ?? i); }
     });
     return best;
-  };
-  // Which side of the column the pointer is over (lane 0 is the right-most one in RTL); only for side-by-side columns.
-  const laneAt = (x: number, k: number): number | undefined => {
-    const l = laid[k];
-    if (!l || l.laneLabels || (l.minLanes ?? l.lanes) < 2) return undefined;
-    const r = gridRef.current?.querySelector<HTMLElement>(`[data-col="${k}"]`)?.getBoundingClientRect();
-    if (!r) return undefined;
-    const sides = l.minLanes ?? l.lanes;
-    return Math.min(sides - 1, Math.max(0, Math.floor((r.right - x) / (r.width / sides))));
-  };
-  const laneNow = (s: Session): number | undefined => {
-    for (const l of laid) { const p = l.placed.find(q => q.s.id === s.id); if (p) return l.laneLabels ? undefined : p.side ?? p.lane; }
-    return undefined;
   };
   const snap = (m: number) => Math.round(m / STEP) * STEP;
   const computeTo = (st: DragState, x: number, y: number): DragState["to"] => {
@@ -430,26 +310,27 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
     }
     const start = Math.min(1439 - dur, Math.max(0, snap(tp - st.grab)));
     const col = columns.some(col => col.date) ? colAt(x) : origin;
-    return { date: columns[col]?.date ?? st.s.date, start: fmtMin(start), end: fmtMin(start + dur), col, lane: laneAt(x, col) };
+    return { date: columns[col]?.date ?? st.s.date, start: fmtMin(start), end: fmtMin(start + dur), col };
   };
   // The drag listeners live outside React's render, so they read the latest functions through refs kept up to date after each render.
   const computeRef = useRef(computeTo);
-  const laneRef = useRef(laneNow);
   const dropRef = useRef(dragApi?.onDrop);
-  useEffect(() => { computeRef.current = computeTo; laneRef.current = laneNow; dropRef.current = dragApi?.onDrop; });
+  useEffect(() => { computeRef.current = computeTo; dropRef.current = dragApi?.onDrop; });
 
   const startDrag = (e: React.PointerEvent, s: Session, m: "move" | "resize") => {
     if (!dragApi?.can(s) || e.button !== 0) return;
+    e.stopPropagation();
     const tp = timeAt(e.clientY) ?? toMin(s.start);
     const st: DragState = { s, mode: m, x0: e.clientX, y0: e.clientY, started: false, grab: tp - toMin(s.start), x: e.clientX, y: e.clientY, to: null };
     dragRef.current = st;
     setDrag(st);
   };
+
   // Drag on empty space to mark the time of a new event (as in Google Calendar); a plain click takes an hour.
   const [sel, setSel] = useState<{ col: number; a: number; b: number; moved: boolean } | null>(null);
   const selRef = useRef(sel);
   const startSel = (e: React.PointerEvent, k: number) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !columns[k]?.onAdd) return;
     const tp = timeAt(e.clientY);
     if (tp === null) return;
     const a = Math.floor(tp / STEP) * STEP;
@@ -474,8 +355,7 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
       const st = selRef.current; selRef.current = null; setSel(null);
       if (!st) return;
       const add = columnsRef.current[st.col]?.onAdd;
-      const start = fmtMin(Math.min(1380, Math.max(0, st.a)));
-      add?.(start, st.moved ? fmtMin(Math.min(1439, st.b)) : undefined);
+      add?.(fmtMin(Math.min(1380, Math.max(0, st.a))), st.moved ? fmtMin(Math.min(1439, st.b)) : undefined);
     };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { selRef.current = null; setSel(null); } };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("keydown", key);
@@ -499,8 +379,7 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
       justDragged.current = true;
       setTimeout(() => { justDragged.current = false; }, 60);
       const to = st.to;
-      const laneChanged = st.mode === "move" && to?.lane !== undefined && to.lane !== laneRef.current(st.s);
-      if (!cancel && to && (to.date !== st.s.date || to.start !== st.s.start || to.end !== st.s.end || laneChanged)) dropRef.current?.(st.s, { date: to.date, start: to.start, end: to.end, ...(laneChanged ? { lane: to.lane } : {}) }, copy && st.mode === "move");
+      if (!cancel && to && (to.date !== st.s.date || to.start !== st.s.start || to.end !== st.s.end)) dropRef.current?.(st.s, { date: to.date, start: to.start, end: to.end }, copy && st.mode === "move");
     };
     const up = (e: PointerEvent) => end(false, e.ctrlKey || e.altKey);
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") end(true); };
@@ -514,152 +393,96 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
     };
   }, [dragging]);
 
-  const rowFor = (t: number) => Math.min(Math.max(times.findLastIndex(x => x <= t), 0), Math.max(times.length - 2, 0));
-  // Hour labels: every covered round hour, plus an in-between time only when it is 25+ minutes from the last label.
-  const labelAt = new Set<number>();
-  times.slice(0, -1).forEach(t => { if (t % 60 === 0) labelAt.add(t); });
+  const top = (t: string) => (toMin(t) - t0) * PX_PER_MIN;
+  const height = (s: { start: string; end: string }) => Math.max((toMin(s.end) - toMin(s.start)) * PX_PER_MIN, rowPx * 3);
   const hasSub = columns.some(col => col.sub);
-  const hasToday = columns.some(col => col.today);
-  const nowRow = now === null ? -1 : times.findIndex((t, i) => i < times.length - 1 && now >= t && now < times[i + 1]);
+  const nowTop = now !== null && now >= t0 && now <= times[times.length - 1] ? (now - t0) * PX_PER_MIN : null;
+  const GAP = 2; // px between side-by-side cards
 
   return (
     <div className="hidden md:block lg:overflow-clip overflow-x-auto rounded-[14px] border border-[var(--cal-frame)] bg-[var(--cal-surface)]">
       <div ref={gridRef} className="grid min-w-max lg:min-w-0 relative" style={{ gridTemplateColumns: cols, gridTemplateRows: rows }}>
-        {/* Invisible row anchors: where each time row really is, for dragging. */}
-        {times.slice(0, -1).map((t, i) => <div key={`a${t}`} data-trow={i} className="pointer-events-none" style={{ gridRow: HDR + 1 + i, gridColumn: 1 }} />)}
+        {/* Invisible row anchor: where the first time row is, for pointer → time. */}
+        <div data-trow={0} className="pointer-events-none" style={{ gridRow: HDR + 1, gridColumn: 1 }} />
 
-        {/* Stretches with no activity: a hatched band, named when long enough to matter. */}
-        {times.slice(0, -1).map((t, i) => !covered[i] && (
-          <div key={`g${t}`} className="pointer-events-none flex items-center justify-center text-[11px] font-medium text-[var(--cal-faint)]"
-            style={{ gridRow: HDR + 1 + i, gridColumn: "2 / -1", backgroundImage: "repeating-linear-gradient(135deg, rgba(43,33,27,0.035) 0 6px, transparent 6px 12px)" }}>
-            {times[i + 1] - t >= 60 && <span className="bg-white px-2 rounded">ללא פעילות · {fmtMin(t)}–{fmtMin(times[i + 1])}</span>}
-          </div>
-        ))}
-
-        {/* Hour lines stop at the gutter; a short tick joins them to it. Only round hours get a line. */}
-        {times.slice(0, -1).map((t, i) => t % 60 === 30 && (
-          <div key={`h${t}`} className="pointer-events-none border-t border-dotted border-[var(--cal-line-day)]" style={{ gridRow: HDR + 1 + i, gridColumn: "2 / -1" }} />
+        {/* Hour lines (solid) and half-hour lines (dotted) across all days; a tick joins them to the gutter. */}
+        {times.slice(0, -1).map((t, i) => t % 30 === 0 && (
+          <div key={`l${t}`} className={`pointer-events-none border-t ${t % 60 === 0 ? "border-[var(--cal-line-hour)]" : "border-dotted border-[var(--cal-line-day)]"}`} style={{ gridRow: HDR + 1 + i, gridColumn: "2 / -1" }} />
         ))}
         {times.slice(0, -1).map((t, i) => t % 60 === 0 && (
-          <div key={`l${t}`} className="pointer-events-none border-t border-[var(--cal-line-hour)]" style={{ gridRow: HDR + 1 + i, gridColumn: "2 / -1" }} />
-        ))}
-        {times.slice(0, -1).map((t, i) => t % 60 === 0 && (
-          <div key={`k${t}`} className="pointer-events-none border-t border-[var(--cal-line-day)] w-1.5 justify-self-end" style={{ gridRow: HDR + 1 + i, gridColumn: 1 }} />
-        ))}
-        {/* Hour labels, centred on their line. */}
-        {times.slice(0, -1).map((t, i) => labelAt.has(t) && (
           <div key={`t${t}`} className="relative" style={{ gridRow: HDR + 1 + i, gridColumn: 1 }}>
-            <span className={`absolute inset-x-0 top-0 ${i === 0 ? "translate-y-0.5" : "-translate-y-1/2"} text-center tabular-nums leading-none bg-[var(--cal-surface)] py-0.5 ${t % 60 === 0 ? "text-xs font-semibold text-[var(--cal-muted)]" : "text-[11px] font-medium text-[var(--cal-faint)]"}`}>{fmtMin(t)}</span>
+            <span className={`absolute inset-x-0 top-0 ${i === 0 ? "translate-y-0.5" : "-translate-y-1/2"} text-center tabular-nums leading-none bg-[var(--cal-surface)] py-0.5 text-xs font-semibold text-[var(--cal-muted)]`}>{fmtMin(t)}</span>
           </div>
         ))}
-        {/* "Now" chip in the gutter, level with the red line. */}
-        {hasToday && nowRow >= 0 && now !== null && (
-          <div className="relative z-10 pointer-events-none" style={{ gridRow: HDR + 1 + nowRow, gridColumn: 1 }}>
-            <span className="absolute inset-x-0.5 -translate-y-1/2 text-center text-[10px] font-bold leading-none tabular-nums rounded bg-[var(--cal-now)] text-white py-0.5"
-              style={{ top: `${((now - times[nowRow]) / (times[nowRow + 1] - times[nowRow])) * 100}%` }}>{fmtMin(now)}</span>
+        {columns.some(col => col.today) && nowTop !== null && (
+          <div className="relative z-10 pointer-events-none" style={{ gridRow: `${HDR + 1} / -1`, gridColumn: 1 }}>
+            <span className="absolute inset-x-0.5 -translate-y-1/2 text-center text-[10px] font-bold leading-none tabular-nums rounded bg-[var(--cal-now)] text-white py-0.5" style={{ top: nowTop }}>{fmtMin(now!)}</span>
           </div>
         )}
 
-        {/* Corner above the gutter: the week number, so the frame reads as one piece. */}
         <div className="sticky top-[3.25rem] z-20 bg-[var(--cal-surface)] border-b border-[var(--cal-frame)] flex items-end justify-center pb-1.5 text-[11px] font-semibold text-[var(--cal-faint)]"
-          style={{ gridRow: `1 / ${HDR + 1}`, gridColumn: 1 }}>{corner}</div>
+          style={{ gridRow: 1, gridColumn: 1 }}>{corner}</div>
         {columns.map((col, k) => {
-          const l = laid[k];
-          const c1 = starts[k];
+          const c1 = k + 2;
+          const pk = packed[k];
           return (
             <div key={col.id} className="contents">
-              {/* One continuous day separator, header to bottom, so header and body always line up. */}
-              <div className={`pointer-events-none ${col.hue !== undefined ? "border-s-2 border-[var(--cal-line-frame)]" : "border-s border-[var(--cal-line-day)]"}`} style={{ gridRow: `1 / -1`, gridColumn: c1 }} />
-              {col.hue !== undefined && !l.laneLabels && <div className="pointer-events-none" style={{ gridRow: `2 / -1`, gridColumn: `${c1} / span ${l.lanes}`, backgroundColor: `hsl(${col.hue} 50% 50% / 0.12)` }} />}
-              {l.laneLabels && l.laneLabels.slice(1).map((_, i) => (
-                <div key={`d${i}`} className={`pointer-events-none ${!col.frames?.starts ? "border-s-[1.5px] border-[var(--cal-line-frame)]" : col.frames.starts[i + 1] ? "border-s-2 border-[var(--cal-ink)]/40" : "border-s border-dashed border-[var(--cal-line-frame)]"}`} style={{ gridRow: `2 / -1`, gridColumn: c1 + (i + 1) * (l.unit ?? 1) }} />
-              ))}
-              {/* A group with nothing of its own that day keeps its place, shaded, so every group stays where it always is. */}
-              {l.laneLabels && l.placed.length > 0 && l.laneLabels.map((_, g) => {
-                const u = l.unit ?? 1;
-                const used = l.placed.some(p => p.lane < (g + 1) * u && p.lane + p.span > g * u);
-                return !used && (
-                  <div key={`e${g}`} className="pointer-events-none flex justify-center pt-3 text-[11px] font-medium text-[var(--cal-faint)]"
-                    style={{ gridRow: `${HDR + 1} / -1`, gridColumn: `${c1 + g * u} / span ${u}`, backgroundImage: "repeating-linear-gradient(135deg, rgba(43,33,27,0.03) 0 6px, transparent 6px 12px)" }}>
-                    <span className="bg-white px-1.5 rounded h-fit">אין פעילות לקבוצה</span>
-                  </div>
-                );
-              })}
-              {l.laneLabels && l.laneLabels.map((_, g) => {
-                const h = col.frames ? col.frames.hues[g] : col.groupIds?.[g] ? c.groupHue?.(col.groupIds[g]) : undefined;
-                return h !== undefined && (
-                  <div key={`t${g}`} className="pointer-events-none" style={{ gridRow: `2 / -1`, gridColumn: `${c1 + g * (l.unit ?? 1)} / span ${l.unit ?? 1}`, backgroundColor: `hsl(${h} 45% 50% / 0.05)` }} />
-                );
-              })}
-              <div data-col={k} className={`sticky top-[3.25rem] z-20 bg-[var(--cal-surface)] px-2 pt-2 text-center text-[var(--cal-ink)] ${l.laneLabels ? "" : "border-b border-[var(--cal-frame)] pb-2"}`}
-                style={{ gridRow: 1, gridColumn: `${c1} / span ${l.lanes}`, ...(col.hue !== undefined ? frameBand(col.hue) : {}) }}>
+              <div className={`pointer-events-none ${col.hue !== undefined ? "border-s-2 border-[var(--cal-line-frame)]" : "border-s border-[var(--cal-line-day)]"}`} style={{ gridRow: "1 / -1", gridColumn: c1 }} />
+              {col.hue !== undefined && <div className="pointer-events-none" style={{ gridRow: `2 / -1`, gridColumn: c1, backgroundColor: `hsl(${col.hue} 50% 50% / 0.06)` }} />}
+              <div data-col={k} className="sticky top-[3.25rem] z-20 bg-[var(--cal-surface)] px-2 pt-2 pb-2 text-center text-[var(--cal-ink)] border-b border-[var(--cal-frame)]"
+                style={{ gridRow: 1, gridColumn: c1, ...(col.hue !== undefined ? frameBand(col.hue) : {}) }}>
                 {col.header}
                 {hasSub && <div className="mt-1 min-h-[1.25rem]">{col.sub && <span className={`inline-block max-w-full truncate px-2 rounded-full text-[11px] font-medium ${col.hue !== undefined ? "bg-white/25 text-white" : "bg-[var(--cal-ink)]/[0.06] text-[var(--cal-muted)]"}`}>{col.sub}</span>}</div>}
               </div>
-              {l.laneLabels && l.laneLabels.map((name, i) => {
-                const h = col.frames ? col.frames.hues[i] : col.groupIds?.[i] ? c.groupHue?.(col.groupIds[i]) : undefined;
-                return (
-                  <div key={i} className="sticky top-[7.25rem] z-20 bg-[var(--cal-surface)] px-2 pb-1.5 pt-1 text-xs font-bold text-center text-[var(--cal-ink)] truncate border-b border-[var(--cal-frame)]"
-                    style={{ gridRow: 2, gridColumn: `${c1 + i * (l.unit ?? 1)} / span ${l.unit ?? 1}`, ...(h !== undefined ? frameBand(h) : {}) }} title={name}>
-                    {col.frames?.subs?.[i] && <span className="block text-[10px] font-semibold leading-none opacity-80 pb-0.5">{col.frames.subs[i]}</span>}{name}
+
+              {/* The day's body: empty space creates, cards sit on top at their time. */}
+              <div className="relative" style={{ gridRow: `${HDR + 1} / -1`, gridColumn: c1 }}>
+                {col.onAdd && (
+                  <button onPointerDown={e => startSel(e, k)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); col.onAdd?.(); } }}
+                    aria-label="הוסף מפגש חד-פעמי" title="לחיצה על שעה ריקה יוצרת אירוע; גרירה בוחרת את משך הזמן"
+                    className="absolute inset-0 cursor-cell hover:bg-[var(--cal-ink)]/[0.02] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" />
+                )}
+                {/* Breaks and meals: a quiet band behind the cards, the full width of the day. */}
+                {col.sessions.filter(s => s.band).map(s => (
+                  <div key={s.id} className="absolute inset-x-0.5 z-[1] @container" style={{ top: top(s.start), height: height(s) }}>
+                    <SessionCard s={s} mode={mode} c={c} groups={mixed[k]} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
                   </div>
-                );
-              })}
-              {col.onAdd && (
-                <button onPointerDown={e => startSel(e, k)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); col.onAdd?.(); } }}
-                  aria-label="הוסף מפגש חד-פעמי" title="לחיצה על שעה ריקה יוצרת אירוע; גרירה בוחרת את משך הזמן"
-                  className="cursor-cell hover:bg-[var(--cal-ink)]/[0.02] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                  style={{ gridRow: `${HDR + 1} / -1`, gridColumn: `${c1} / span ${l.lanes}` }} />
-              )}
-              {bundles[k].map(b => {
-                const list = b.members.map(m => m.s);
-                const u = l.laneLabels ? (l.unit ?? 1) : l.lanes;
-                const from = Math.min(...list.map(x => rowOf(x.start))), to = Math.max(...list.map(x => rowOf(x.end)));
-                return (
-                  <div key={`b${list[0].id}`} className="relative z-[2] hover:z-[18] min-w-0 p-0.5"
-                    style={{ gridRow: `${HDR + 1 + from} / ${HDR + 1 + Math.max(to, from + 1)}`, gridColumn: `${c1 + b.rLo * u} / span ${(b.rHi - b.rLo + 1) * u}` }}>
-                    <BundleCard list={list} c={c} groups={b.rHi > b.rLo || !l.laneLabels}
-                      roomy={((toMin(list.reduce((x, y) => (y.end > x ? y.end : x), "00:00")) - toMin(list.reduce((x, y) => (y.start < x ? y.start : x), "99:99"))) * PX_PER_MIN) / list.length >= LINE} />
+                ))}
+                {col.sessions.filter(s => !s.band).map(s => {
+                  const p = pk.get(s.id) ?? { col: 0, cols: 1, span: 1 };
+                  const w = (p.span / p.cols) * 100, start = (p.col / p.cols) * 100;
+                  return (
+                    <div key={s.id} onPointerDown={e => startDrag(e, s, "move")}
+                      onClickCapture={e => { if (justDragged.current) { e.stopPropagation(); e.preventDefault(); } }}
+                      className={`group absolute z-[2] hover:z-[18] focus-within:z-[18] min-w-0 @container ${dragApi?.can(s) ? "cursor-grab active:cursor-grabbing" : ""} ${drag?.started && drag.s.id === s.id ? "opacity-40" : ""}`}
+                      style={{ top: top(s.start), height: height(s), insetInlineStart: `calc(${start}% + ${GAP}px)`, width: `calc(${w}% - ${GAP * 2}px)` }}>
+                      <SessionCard s={s} mode={mode} c={c} groups={mixed[k]} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
+                      {dragApi?.can(s) && (
+                        <div onPointerDown={e => { e.stopPropagation(); startDrag(e, s, "resize"); }} title="גרור לשינוי משך"
+                          className="absolute inset-x-3 bottom-0.5 h-1.5 rounded-full bg-black/30 cursor-ns-resize opacity-0 group-hover:opacity-100 z-[2]" />
+                      )}
+                    </div>
+                  );
+                })}
+                {col.today && nowTop !== null && (
+                  <div className="absolute inset-x-0 z-10 pointer-events-none flex items-center" style={{ top: nowTop }}>
+                    <span className="w-2 h-2 -ms-1 rounded-full bg-[var(--cal-now)]" /><span className="flex-1 border-t-[1.5px] border-[var(--cal-now)]" />
                   </div>
-                );
-              })}
-              {l.placed.filter(p => !bundled.has(p.s.id)).map(({ s, lane, span }) => (
-                <div key={s.id} onPointerDown={e => startDrag(e, s, "move")}
-                  onClickCapture={e => { if (justDragged.current) { e.stopPropagation(); e.preventDefault(); } }}
-                  className={`group relative z-[1] hover:z-[18] focus-within:z-[18] min-w-0 [contain:inline-size] p-0.5 ${dragApi?.can(s) ? "cursor-grab active:cursor-grabbing" : ""} ${drag?.started && drag.s.id === s.id ? "opacity-40" : ""}`}
-                  style={{ gridRow: `${HDR + 1 + rowOf(s.start)} / ${HDR + 1 + Math.max(rowOf(s.end), rowOf(s.start) + 1)}`, gridColumn: `${c1 + lane} / span ${span}` }}>
-                  <SessionCard s={s} mode={mode} c={c} groups={col.showGroups} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
-                  {dragApi?.can(s) && (
-                    <div onPointerDown={e => { e.stopPropagation(); startDrag(e, s, "resize"); }} title="גרור לשינוי משך"
-                      className="absolute inset-x-3 bottom-0.5 h-1.5 rounded-full bg-black/30 cursor-ns-resize opacity-0 group-hover:opacity-100 z-[2]" />
-                  )}
-                </div>
-              ))}
-              {col.today && nowRow >= 0 && now !== null && (
-                <div className="relative z-10 pointer-events-none" style={{ gridRow: HDR + 1 + nowRow, gridColumn: `${c1} / span ${l.lanes}` }}>
-                  <div className="absolute inset-x-0 flex items-center" style={{ top: `${((now - times[nowRow]) / (times[nowRow + 1] - times[nowRow])) * 100}%` }}>
-                    <span className="w-2 h-2 -mr-1 rounded-full bg-[var(--cal-now)]" /><span className="flex-1 border-t-[1.5px] border-[var(--cal-now)]" />
+                )}
+                {sel && sel.col === k && (
+                  <div className="absolute inset-x-0.5 z-[6] pointer-events-none rounded-md bg-[var(--btn)] text-white text-xs font-semibold px-2 py-1 shadow-md tabular-nums"
+                    style={{ top: (sel.a - t0) * PX_PER_MIN, height: Math.max((sel.b - sel.a) * PX_PER_MIN, rowPx * 3) }}>
+                    <span>אירוע חדש</span> <bdi dir="ltr">{fmtMin(sel.a)}–{fmtMin(Math.min(sel.b, 1439))}</bdi>
                   </div>
-                </div>
-              )}
+                )}
+                {drag?.started && drag.to && drag.to.col === k && (
+                  <div className="absolute inset-x-0.5 z-[6] pointer-events-none rounded-md border-2 border-dashed border-[var(--accent)] bg-[var(--accent-soft)]"
+                    style={{ top: top(drag.to.start), height: height(drag.to) }} />
+                )}
+              </div>
             </div>
           );
         })}
-        {sel && (() => {
-          const from = rowFor(sel.a), upto = rowFor(sel.b - 1) + 1;
-          return (
-            <div className="pointer-events-none z-[6] rounded-md bg-[var(--btn)] text-white text-xs font-semibold px-2 py-1 shadow-md tabular-nums"
-              style={{ gridRow: `${HDR + 1 + from} / ${HDR + 1 + Math.max(upto, from + 1)}`, gridColumn: `${starts[sel.col] ?? 2} / span ${laid[sel.col]?.lanes ?? 1}` }}>
-              <span>אירוע חדש</span> <bdi dir="ltr">{fmtMin(sel.a)}–{fmtMin(Math.min(sel.b, 1439))}</bdi>
-            </div>
-          );
-        })()}
-        {drag?.started && drag.to && (() => {
-          const k = drag.to.col, from = rowFor(toMin(drag.to.start)), upto = rowFor(toMin(drag.to.end) - 1) + 1;
-          return <div className="pointer-events-none z-[6] rounded-md border-2 border-dashed border-[var(--accent)] bg-[var(--accent-soft)]"
-            style={{ gridRow: `${HDR + 1 + from} / ${HDR + 1 + Math.max(upto, from + 1)}`, gridColumn: drag.to.lane !== undefined ? `${(starts[k] ?? 2) + drag.to.lane * Math.floor((laid[k]?.lanes ?? 1) / (laid[k]?.minLanes ?? 1))} / span ${Math.floor((laid[k]?.lanes ?? 1) / (laid[k]?.minLanes ?? 1))}` : `${starts[k] ?? 2} / span ${laid[k]?.lanes ?? 1}` }} />;
-        })()}
-        {times.length < 2 && <div className="text-sm text-[var(--foreground)]/50 px-3 py-6" style={{ gridRow: HDR + 1, gridColumn: "2 / -1" }}>אין מפגשים בתקופה זו.</div>}
       </div>
       {drag?.started && drag.to && (() => {
         const warn = dragApi?.conflict(drag.s, drag.to);

@@ -38,3 +38,15 @@ test("a month grid is whole weeks from the week of the 1st to the week of the la
   assert.equal(d[d.length - 1], "2027-01-02"); // Saturday after Thu 31.12
   assert.equal(d.length % 7, 0);
 });
+
+test("Google layout: overlapping events share the width, back-to-back events reuse a column", async () => {
+  const { packDay } = await import("../src/lib/workshops/lanes");
+  const ev = (id: string, start: string, end: string) => ({ id, start, end } as Session);
+  const p = packDay([ev("a", "10:15", "11:00"), ev("b", "10:15", "11:45"), ev("c", "11:00", "11:45"), ev("d", "12:00", "13:00")]);
+  assert.deepEqual(p.get("b"), { col: 0, cols: 2, span: 1 }); // longest first
+  assert.deepEqual(p.get("a"), { col: 1, cols: 2, span: 1 });
+  assert.deepEqual(p.get("c"), { col: 1, cols: 2, span: 1 }); // reuses a's column
+  assert.deepEqual(p.get("d"), { col: 0, cols: 1, span: 1 }); // alone: full width
+  const q = packDay([ev("x", "09:00", "12:00"), ev("y", "09:00", "10:00"), ev("z", "09:00", "10:00"), ev("w", "10:30", "11:00")]);
+  assert.deepEqual(q.get("w"), { col: 1, cols: 3, span: 2 }); // stretches over the free column beside it
+});

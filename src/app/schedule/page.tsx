@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase/config";
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { ChevronLeft, ChevronRight, MoreHorizontal, Plus, Search } from "lucide-react";
 import { MiniCalendar } from "@/components/workshops/MiniCalendar";
 import { ProgramScheduleSettings } from "@/components/workshops/ProgramScheduleSettings";
@@ -26,7 +26,6 @@ import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { transferTargets } from "@/lib/workshops/transferCore";
 import { ColorBy, groupHue, hueStyle, programHue, programShort, sessionHue } from "@/lib/workshops/colors";
 import { typeById } from "@/lib/workshops/activityTypes";
-import { groupsRunInParallel } from "@/lib/workshops/lanes";
 import { moveSession } from "@/lib/workshops/moveSession";
 import { ActivityTypesDialog } from "@/components/workshops/ActivityTypesDialog";
 import { CopyScheduleDialog } from "@/components/workshops/CopyScheduleDialog";
@@ -378,7 +377,6 @@ export default function SchedulePage() {
   const rangeLabel = view === "month" ? format(parseISO(`${monthKey}-01`), "LLLL yyyy", { locale: he }) : `${format(weekStart, "d.M")} – ${format(addDays(weekStart, 6), "d.M.yyyy")}`; // print title only
   const programOf = (id: string) => refs.programs.find(p => p.id === id);
   const workshopById = new Map(workshops.map(w => [w.id, w]));
-  const laneHints = Object.fromEntries(workshops.filter(w => w.laneHint !== undefined).map(w => [w.id, w.laneHint!]));
   // Programs with several groups: what is shared by groups, and shared activities that run into a group's own one (rarely meant).
   const multiGroup = (programId: string) => refs.groups.filter(g => g.programId === programId).length > 1;
   const jointOf = (s: Session) => !s.fixedBlock && !s.band && multiGroup(s.programId) && s.groupIds.length !== 1;
@@ -450,50 +448,15 @@ export default function SchedulePage() {
           load();
           return;
         }
-        // Sideways within the day: remember the side for the whole workshop (sessions run in parallel stay where you put them).
-        const { lane, ...when } = to;
-        const prevHint = workshopById.get(s.workshopId)?.laneHint;
-        if (lane !== undefined) await updateDoc(doc(db, "workshops", s.workshopId), { laneHint: lane });
-        const moved = when.date !== s.date || when.start !== s.start || when.end !== s.end;
-        const undoMove = moved ? await moveSession(s, when, user?.uid) : null;
-        const undo = async () => {
-          await undoMove?.();
-          if (lane !== undefined) await updateDoc(doc(db, "workshops", s.workshopId), { laneHint: prevHint ?? deleteField() });
-        };
-        setToast({ text: moved ? `${s.workshopName} עודכן ל-${to.date !== s.date ? `${shortDate(to.date)} ` : ""}${to.start}–${to.end}` : `${s.workshopName} הועבר לצד אחר ביומן`, undo: async () => { await undo(); load(); } });
+        const moved = to.date !== s.date || to.start !== s.start || to.end !== s.end;
+        if (!moved) return;
+        const undo = await moveSession(s, to, user?.uid);
+        setToast({ text: `${s.workshopName} עודכן ל-${to.date !== s.date ? `${shortDate(to.date)} ` : ""}${to.start}–${to.end}`, undo: async () => { await undo?.(); load(); } });
         load();
       } catch { setToast({ text: "השינוי לא נשמר. נסה שוב." }); }
     },
   } : undefined;
   const addFor = (date: string, programId?: string) => (isManager && mode === "program" ? (start?: string, end?: string) => setCreating({ date, programId, start, end }) : undefined);
-  const laneGroups = onlyProgram && !groupSel[0] ? refs.groups.filter(g => g.programId === onlyProgram) : [];
-  const weekLanes: "groups" | "stable" = (() => {
-    const p = programOf(onlyProgram || "");
-    if (!p || laneGroups.length < 2) return "stable";
-    return p.laneMode !== "auto" || groupsRunInParallel(sessions) ? "groups" : "stable";
-  })();
-  // Several programs on screen: one fixed lane per program, the same on every day, in the program's own colour.
-  const frameLanes = frameList.length ? (() => {
-    // One block of lanes per program. A program with several groups is laid out exactly as when shown alone:
-    // a fixed lane per group (always, or only in weeks its groups overlap, as the program's setting says); otherwise one lane.
-    const lanes: { label: string; sub?: string; hue: number; start: boolean; programId: string; groupId?: string }[] = [];
-    for (const p of frameList) {
-      const pg = refs.groups.filter(g => g.programId === p.id);
-      const split = pg.length > 1 && (p.laneMode !== "auto" || groupsRunInParallel(sessions.filter(x => x.programId === p.id)));
-      if (split) pg.forEach((g, k) => lanes.push({ label: g.name, sub: p.name, hue: groupHue(g.id, refs.groups, refs.programs) ?? programHue(p), start: k === 0, programId: p.id, groupId: g.id }));
-      else lanes.push({ label: p.name, hue: programHue(p), start: true, programId: p.id });
-    }
-    return lanes;
-  })() : [];
-  const frames = frameLanes.length ? {
-    labels: frameLanes.map(l => l.label), subs: frameLanes.map(l => l.sub), hues: frameLanes.map(l => l.hue), starts: frameLanes.map(l => l.start),
-    frameOf: (s: Session) => {
-      const own = frameLanes.map((l, k) => (l.programId === s.programId ? k : -1)).filter(k => k >= 0);
-      if (!own.length || !frameLanes[own[0]].groupId) return own;
-      const hit = own.filter(k => s.groupIds.includes(frameLanes[k].groupId!));
-      return hit.length ? hit : own; // for the whole program: all of its lanes
-    },
-  } : undefined;
   // The day's duty instructor: under a program's column header, and above the mobile agenda for every program on screen.
   const instructorSub = (programId: string, date: string) => instructorsLine(refs.programs.filter(p => p.id === programId), date, duties, refs.staff);
   const instructorsNote = (date: string) => instructorsLine(shownPrograms, date, duties, refs.staff);
@@ -502,14 +465,13 @@ export default function SchedulePage() {
         const date = dates[d];
         const sub = closedFor(onlyProgram || null, date) || (onlyProgram ? instructorSub(onlyProgram, date) : undefined);
         return {
-          id: date, date, today: date === today, sessions: sessions.filter(s => s.date === date), laneMode: frames ? "frames" as const : weekLanes, groupIds: laneGroups.map(g => g.id), frames,
-          showGroups: !frames && weekLanes === "stable" && !groupSel[0],
+          id: date, date, today: date === today, sessions: sessions.filter(s => s.date === date),
           header: <span className="flex flex-col items-center leading-none" aria-label={`יום ${DAY_FULL[dayOf(date)]} ${shortDate(date)}`}><span className="text-xs font-medium text-[var(--cal-muted)]">{DAY_FULL[dayOf(date)]}</span><span className={`mt-1 inline-flex items-center justify-center min-w-8 h-8 px-1 rounded-full text-xl font-bold tabular-nums ${date === today ? "bg-[var(--accent)] text-white" : ""}`}>{format(new Date(`${date}T12:00:00`), "d")}</span><span className="mt-0.5 text-[11px] text-[var(--cal-faint)] tabular-nums">{format(new Date(`${date}T12:00:00`), "MMM", { locale: he })}</span></span>,
           sub, onAdd: addFor(date, onlyProgram),
         };
       })
     : rows.map(row => ({
-        id: row.id, hue: row.hue, sessions: sessions.filter(s => s.date === selectedDay && row.match(s)), laneMode: "stable" as const,
+        id: row.id, hue: row.hue, sessions: sessions.filter(s => s.date === selectedDay && row.match(s)),
         today: selectedDay === today, header: <span className="block truncate text-sm font-bold pb-0.5" title={row.label}>{row.label}</span>,
         sub: row.closedReason(selectedDay) || (mode === "program" ? instructorSub(row.id.split(":")[0], selectedDay) : undefined), onAdd: addFor(selectedDay, row.id.split(":")[0]),
       }));
@@ -669,7 +631,7 @@ export default function SchedulePage() {
           </p>
         ) : (
           <div className="md:px-4 md:pt-3 md:pb-6">
-            <TimeGrid {...common} hourPx={hourPx} columns={columns} mode={mode} groupName={groupName} laneMin={view === "day" ? 8.5 : 6.5} drag={dragApi} laneHints={laneHints} corner={view === "week" ? `שבוע ${getWeek(weekStart, { weekStartsOn: 0 })}` : undefined} />
+            <TimeGrid {...common} hourPx={hourPx} columns={columns} mode={mode} groupName={groupName} laneMin={view === "day" ? 8.5 : 6.5} drag={dragApi} corner={view === "week" ? `שבוע ${getWeek(weekStart, { weekStartsOn: 0 })}` : undefined} />
             <DayAgenda {...common} dates={dates} days={days} rows={rows} mode={mode} today={today} globalClosure={globalClosure} dayNote={instructorsNote}
               selected={selectedDay} setSelected={setSelectedDay} canEdit={isManager}
               groupChips={groupOptions.length > 1 ? groupOptions.map(g => ({ ...g, hue: groupHue(g.id, refs.groups, refs.programs) })) : undefined}
