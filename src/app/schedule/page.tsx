@@ -20,7 +20,6 @@ import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { SeriesDays } from "@/components/workshops/SeriesDays";
 import { Column, DayAgenda, DragApi, Row, TimeGrid } from "@/components/workshops/WeekView";
 import { clashesAt, findConflicts } from "@/lib/workshops/conflicts";
-import { buildSessions } from "@/lib/workshops/buildWeek";
 import { notifyStaff, Refs } from "@/lib/workshops/data";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
 import { firstNames, participantsOf } from "@/lib/workshops/people";
@@ -36,7 +35,7 @@ import { monthGridDates, rangeDates, toISO, weekDates, weekStartOf, shortDate, d
 import { MonthGrid } from "@/components/workshops/MonthGrid";
 import { WorkshopPanel } from "@/components/workshops/WorkshopPanel";
 import { Closure, DAY_FULL, DAY_SHORT, Program, Session, STAFF_ROLES, canMarkSessionAttendance } from "@/lib/workshops/types";
-import { instructorsLine, isBreakfast, withDuties } from "@/lib/workshops/duties";
+import { instructorsLine, isBreakfast } from "@/lib/workshops/duties";
 import { DutyDialog } from "@/components/workshops/DutyDialog";
 
 // The calendar is always shown on white, whatever the app theme is.
@@ -77,7 +76,7 @@ export default function SchedulePage() {
   const monthKey = pickedDay.slice(0, 7);
   // The range on screen: a week (also behind the day view), or whole weeks covering a month.
   const dates = useMemo(() => (view === "month" ? monthGridDates(`${monthKey}-01`) : weekDates(weekStart)), [view, monthKey, weekStart]);
-  const { refs, types, workshops, changes, closures, absences, patients, duties, loading, reload: load } = useScheduleData(dates);
+  const { refs, types, workshops, changes, closures, absences, patients, duties, sessions: all, loading, reload: load } = useScheduleData(dates);
   const [mode, setMode] = useState<Mode>(() => readSaved<Mode>("mode", "program"));
   const [onlyMine, setOnlyMine] = useState(false);
   // A link (?program=…&group=…&view=day) wins over what this browser remembered.
@@ -177,7 +176,6 @@ export default function SchedulePage() {
   const nameOf = useCallback((id: string) => refs?.staff.find(s => s.id === id)?.name || "—", [refs]);
   const roomOf = useCallback((id?: string) => refs?.locations.find(l => l.id === id)?.name, [refs]);
 
-  const all = useMemo(() => refs ? withDuties(buildSessions(dates, workshops, refs.programs, changes, closures, types), duties, patients) : [], [dates, workshops, refs, changes, closures, types, duties, patients]);
   const groupName = useCallback((id: string) => refs?.groups.find(g => g.id === id)?.name || "", [refs]);
   const groupsOf = useCallback((ids: string[]) => ids.map(groupName).filter(Boolean).join(", "), [groupName]);
   const sessions = useMemo(() => {

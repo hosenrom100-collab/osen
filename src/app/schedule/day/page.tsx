@@ -7,13 +7,12 @@ import { CalendarDays, ChevronLeft, ChevronRight, Copy, Download, Printer, Send 
 import { MiniCalendar } from "@/components/workshops/MiniCalendar";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { PageSkeleton } from "@/components/ui/Skeleton";
-import { buildSessions } from "@/lib/workshops/buildWeek";
 import { groupHue, hueStyle, programHue } from "@/lib/workshops/colors";
 import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { dayOf, shortDate, toISO, weekDates, weekStartOf } from "@/lib/workshops/dates";
 import { DAY_FULL, Session, staffChangeLabel } from "@/lib/workshops/types";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
-import { dutyText, instructorsLine, withDuties } from "@/lib/workshops/duties";
+import { dutyText, instructorsLine } from "@/lib/workshops/duties";
 import { btnGhost, btnPrimary, fieldCls } from "@/components/workshops/Dialog";
 
 const readParam = (k: string) => { try { return new URLSearchParams(window.location.search).get(k) || ""; } catch { return ""; } };
@@ -35,7 +34,7 @@ export default function DaySharePage() {
   const sharing = useRef(false); // one image per tap, even if the button is pressed twice
   // A day, or the Sunday-to-Saturday week that contains it.
   const dates = useMemo(() => (range === "day" ? [date] : weekDates(weekStartOf(parseISO(date)))), [date, range]);
-  const { refs, types, workshops, changes, closures, patients, duties, loading } = useScheduleData(dates);
+  const { refs, workshops, closures, patients, duties, sessions: built, loading } = useScheduleData(dates);
 
   const program = refs?.programs.find(p => p.id === programId);
   const programGroups = useMemo(() => refs?.groups.filter(g => g.programId === programId) || [], [refs, programId]);
@@ -43,12 +42,12 @@ export default function DaySharePage() {
 
   const sessions = useMemo(() => {
     if (!refs) return [];
-    let list = withDuties(buildSessions(dates, workshops, refs.programs, changes, closures, types), duties, patients);
+    let list = built;
     if (programId) list = list.filter(s => s.programId === programId);
     // Keep whole-program entries plus those of the chosen group.
     if (groupId) list = list.filter(s => s.groupIds.length === 0 || s.groupIds.includes(groupId));
     return list;
-  }, [refs, types, dates, workshops, changes, closures, duties, patients, programId, groupId]);
+  }, [refs, built, programId, groupId]);
 
   const closureOf = (d: string) => closures.find(c => c.date === d && (c.programIds.length === 0 || !programId || c.programIds.includes(programId)));
   // One block per day; in a week, days with nothing to show are left out.

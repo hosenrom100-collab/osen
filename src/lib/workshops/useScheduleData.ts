@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase/config";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { loadAbsences, loadPatients, loadRefs, PatientLite, Refs } from "./data";
 import { AbsenceLite } from "./conflicts";
 import { ActivityType, DEFAULT_TYPES, loadActivityTypes } from "./activityTypes";
 import { Closure, SessionChange, Workshop } from "./types";
-import { DailyDuty } from "./duties";
+import { DailyDuty, withDuties } from "./duties";
+import { buildSessions } from "./buildWeek";
 
 /** Everything the schedule views need for a set of consecutive dates (a week, a month, or a single day). */
 export function useScheduleData(dates: string[]) {
@@ -50,5 +51,11 @@ export function useScheduleData(dates: string[]) {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- restores saved choices / loads external data once; nothing to derive during render
   useEffect(() => { load(); }, [load]);
 
-  return { refs, types, workshops, changes, closures, absences, patients, duties, loading, reload: load };
+  // Every session of the range, with duty names on breakfast entries: the one place the schedule is computed for the views.
+  const sessions = useMemo(
+    () => (refs ? withDuties(buildSessions(dates, workshops, refs.programs, changes, closures, types), duties, patients) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [first, last, refs, workshops, changes, closures, types, duties, patients]);
+
+  return { refs, types, workshops, changes, closures, absences, patients, duties, sessions, loading, reload: load };
 }

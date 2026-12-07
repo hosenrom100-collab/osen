@@ -7,14 +7,13 @@ import { Calendar, ChevronLeft, Settings2, Users } from "lucide-react";
 import { db } from "@/lib/firebase/config";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
-import { buildSessions } from "@/lib/workshops/buildWeek";
 import { hueStyle, programHue } from "@/lib/workshops/colors";
 import { shortDate, toISO, toMin } from "@/lib/workshops/dates";
 import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { DAY_FULL, Session, STAFF_ROLES, canMarkSessionAttendance, staffChangeLabel } from "@/lib/workshops/types";
 import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendanceSheet";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
-import { dutyText, instructorsLine, withDuties } from "@/lib/workshops/duties";
+import { dutyText, instructorsLine } from "@/lib/workshops/duties";
 import { dayOf } from "@/lib/workshops/dates";
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { opensAttendance } from "@/lib/workshops/attendanceEntry";
@@ -35,7 +34,7 @@ export function TodaySchedule() {
   const [offset, setOffset] = useState(0);
   const date = toISO(addDays(new Date(), offset));
   const dates = useMemo(() => [date], [date]);
-  const { refs, types, workshops, changes, closures, absences, patients, duties, loading } = useScheduleData(dates);
+  const { refs, workshops, closures, absences, patients, duties, sessions: built, loading } = useScheduleData(dates);
   // Participants marked away (in the session or for the whole day), same as the full calendar.
   const { absentOf, reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMark);
   const [pref, setPref] = useState<Pref>(EMPTY);
@@ -62,12 +61,12 @@ export function TodaySchedule() {
 
   const sessions = useMemo(() => {
     if (!refs) return [];
-    let list = withDuties(buildSessions(dates, workshops, refs.programs, changes, closures, types), duties, patients).filter(s => s.kind !== "moved-away");
+    let list = built.filter(s => s.kind !== "moved-away");
     if (pref.programId) list = list.filter(s => s.programId === pref.programId);
     if (pref.groupId) list = list.filter(s => s.groupIds.length === 0 || s.groupIds.includes(pref.groupId));
     if (pref.mine && user) list = list.filter(s => s.fixedBlock || s.staffIds.includes(user.uid));
     return list;
-  }, [refs, types, dates, workshops, changes, closures, duties, patients, pref, user]);
+  }, [refs, built, pref, user]);
 
   if (loading || !refs) return <div className="h-40 animate-pulse bg-[var(--foreground)]/[0.04] rounded-lg" aria-hidden />;
 
