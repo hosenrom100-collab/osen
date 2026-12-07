@@ -6,6 +6,7 @@ import { db } from "@/lib/firebase/config";
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "./Dialog";
 import { StaffPicker } from "./StaffPicker";
+import { SpaceSelect } from "./SpaceSelect";
 import { Refs } from "@/lib/workshops/data";
 import { ActivityType, pastel } from "@/lib/workshops/activityTypes";
 import { DAY_FULL, Session } from "@/lib/workshops/types";
@@ -20,7 +21,7 @@ const REPEATS: [number, string][] = [[0, "לא חוזר"], [1, "כל שבוע"],
 export interface EventPrefill { name: string; kind: string; groupIds: string[]; start: string; end: string; locationId?: string; staffIds: string[] }
 
 export function NewEventDialog({ refs, types, initial, existing = [], busyFor, roomBusy, userId, onClose, onSaved, onExisting }: {
-  refs: Refs; types: ActivityType[]; initial: { date: string; programId?: string; start?: string; prefill?: EventPrefill }; existing?: Session[];
+  refs: Refs; types: ActivityType[]; initial: { date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill }; existing?: Session[];
   busyFor?: (staffId: string, date: string, start: string, end: string) => string | undefined; roomBusy?: (locationId: string, date: string, start: string, end: string) => string | undefined;
   userId?: string; onClose: () => void; onSaved: () => void; onExisting: () => void;
 }) {
@@ -32,7 +33,7 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
   const [groupIds, setGroupIds] = useState<string[]>(pf?.groupIds || []);
   const [date, setDate] = useState(initial.date);
   const [start, setStart] = useState(pf?.start || initial.start || "09:00");
-  const [end, setEnd] = useState(pf?.end || (initial.start ? addMinutes(initial.start, 60) : "10:00"));
+  const [end, setEnd] = useState(pf?.end || initial.end || (initial.start ? addMinutes(initial.start, 60) : "10:00"));
   const [locationId, setLocationId] = useState(pf?.locationId || "");
   const [staffIds, setStaffIds] = useState<string[]>(pf?.staffIds || []);
   const [every, setEvery] = useState(0);
@@ -105,10 +106,7 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
         </div>
         <div>
           <label className={labelCls}>מרחב</label>
-          <select className={fieldCls} value={locationId} onChange={e => setLocationId(e.target.value)}>
-            <option value="">ללא מרחב</option>
-            {refs.locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
+          <SpaceSelect value={locationId} onChange={setLocationId} locations={refs.locations} />
         </div>
       </div>
 

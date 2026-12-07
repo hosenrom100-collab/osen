@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { rememberBack } from "@/lib/workshops/back";
 import { StaffPicker } from "./StaffPicker";
+import { SpaceSelect } from "./SpaceSelect";
 import { db } from "@/lib/firebase/config";
 import { collection, deleteDoc, doc, getDocs, query, setDoc, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "./Dialog";
@@ -418,14 +419,11 @@ export function SessionEditor({ session, extra, workshops, staff, locations, typ
         )}
         <div>
           <label className={labelCls}>מרחב</label>
-          <select className={fieldCls} value={locationId} onChange={e => setLocationId(e.target.value)}>
-            <option value="">ללא מרחב</option>
-            {locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
+          <SpaceSelect value={locationId} onChange={setLocationId} locations={locations} canAdd={canEdit} />
         </div>
         <StaffPicker label={`${staffOnly ? "נוכחים" : "מעבירים"}${!isExtra && session ? ` (מקור: ${session.base.staffIds.map(nameOf).join(", ") || "—"})` : ""}`}
           staff={staff} selected={staffIds} onChange={setStaffIds} programId={workshop?.programId}
-          groupIds={session?.groupIds?.length ? session.groupIds : workshop?.groupIds || []} busyOf={id => busyOf(id)} />
+          groupIds={session?.groupIds?.length ? session.groupIds : workshop?.groupIds || []} busyOf={id => busyOf(id)} canAddExternal={canEdit} />
       </fieldset>
 
       {slotEdited && canEdit && (

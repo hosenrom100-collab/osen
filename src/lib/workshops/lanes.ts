@@ -149,3 +149,21 @@ export function timeRows(all: Session[]) {
   const rowOf = (t: string) => times.indexOf(mins(t));
   return { times, covered, rowOf };
 }
+
+/**
+ * Google-calendar style rows: one row every 5 minutes, so height is proportional to time and an hour is
+ * the same height everywhere. The day runs at least 08:00–17:00 (so an empty week still shows a grid to click on)
+ * and widens to whole hours around what is on screen.
+ */
+export const LINEAR_STEP = 5;
+export function linearRows(all: Session[], from = 8 * 60, to = 17 * 60) {
+  let lo = from, hi = to;
+  all.forEach(s => { lo = Math.min(lo, Math.floor(mins(s.start) / 60) * 60); hi = Math.max(hi, Math.ceil(mins(s.end) / 60) * 60); });
+  hi = Math.min(hi, 24 * 60);
+  const times: number[] = [];
+  for (let t = lo; t <= hi; t += LINEAR_STEP) times.push(t);
+  const covered = times.slice(0, -1).map(() => true);
+  const last = times.length - 1;
+  const rowOf = (t: string) => Math.min(last, Math.max(0, Math.round((mins(t) - lo) / LINEAR_STEP)));
+  return { times, covered, rowOf };
+}

@@ -2,6 +2,7 @@
 
 import { Trash2 } from "lucide-react";
 import { fieldCls } from "./Dialog";
+import { SpaceSelect } from "./SpaceSelect";
 import { DAY_FULL, Slot } from "@/lib/workshops/types";
 import { anchorFallback } from "@/lib/workshops/dates";
 
@@ -21,10 +22,7 @@ export function SlotRow({ slot: s, days, locations, workshopStart, onChange, onR
       <input aria-label="התחלה" type="time" step={900} className={`${fieldCls} !w-28`} value={s.start} onChange={e => onChange({ start: e.target.value })} />
       <span className="text-[var(--foreground)]/40">–</span>
       <input aria-label="סיום" type="time" step={900} className={`${fieldCls} !w-28`} value={s.end} onChange={e => onChange({ end: e.target.value })} />
-      <select aria-label="מרחב" className={`${fieldCls} !w-36`} value={s.locationId || ""} onChange={e => onChange({ locationId: e.target.value || undefined })}>
-        <option value="">ללא מרחב</option>
-        {locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-      </select>
+      <SpaceSelect className={`${fieldCls} !w-36`} value={s.locationId || ""} onChange={id => onChange({ locationId: id || undefined })} locations={locations} />
       <select aria-label="תדירות" className={`${fieldCls} !w-32`} value={s.every || 1}
         onChange={e => { const n = Number(e.target.value); onChange({ every: n > 1 ? n : undefined, anchorDate: n > 1 ? s.anchorDate || anchorFallback(workshopStart) : undefined }); }}>
         {EVERY.map(([n, l]) => <option key={n} value={n}>{l}</option>)}

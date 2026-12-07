@@ -1,0 +1,32 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { linearRows } from "../src/lib/workshops/lanes";
+import { isExternalId, facilitatorAsPerson, newFacilitatorId } from "../src/lib/workshops/facilitatorsCore";
+import type { Session } from "../src/lib/workshops/types";
+
+const s = (start: string, end: string) => ({ start, end } as Session);
+
+test("the time axis is linear: every 5 minutes, at least 08:00–17:00", () => {
+  const { times, rowOf } = linearRows([]);
+  assert.equal(times[0], 8 * 60);
+  assert.equal(times[times.length - 1], 17 * 60);
+  assert.equal(rowOf("09:00") - rowOf("08:00"), 12);
+  assert.equal(rowOf("10:30") - rowOf("10:00"), rowOf("12:30") - rowOf("12:00")); // same height everywhere
+});
+
+test("the axis widens to whole hours around early and late sessions", () => {
+  const { times, rowOf } = linearRows([s("07:20", "08:00"), s("18:10", "19:05")]);
+  assert.equal(times[0], 7 * 60);
+  assert.equal(times[times.length - 1], 20 * 60);
+  assert.equal(rowOf("07:20"), 4);
+  assert.equal(rowOf("23:00"), times.length - 1); // clamped
+});
+
+test("external facilitators are recognised by their id", () => {
+  const id = newFacilitatorId();
+  assert.ok(isExternalId(id));
+  assert.ok(!isExternalId("Xy12abcUserUid"));
+  const p = facilitatorAsPerson({ id, name: "רון", active: false });
+  assert.deepEqual(p.roles, ["external"]);
+  assert.equal(p.archived, true);
+});

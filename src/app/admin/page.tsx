@@ -50,6 +50,7 @@ const CATEGORIES = [
       { title: "סדנאות",          desc: "שיבוץ מעבירים ומשתתפים לסדנאות", icon: Calendar,      path: "/admin/workshops",          color: "text-blue-500 bg-blue-500/10",      roles: ["admin","manager"] },
       { title: "יומן שבועי",      desc: "לוח פעילות, שינויים וימים ללא פעילות", icon: Calendar,      path: "/schedule",                 color: "text-blue-500 bg-blue-500/10",      roles: ["admin","manager","instructor","social_worker","employee","logistics"] },
       { title: "מרחבים",          desc: "ניהול המקומות שבהם מתקיימות הסדנאות", icon: MapPin,      path: "/admin/spaces",             color: "text-blue-500 bg-blue-500/10",      roles: ["admin","manager"] },
+      { title: "מנחים חיצוניים",  desc: "מנחים שאינם משתמשים באפליקציה", icon: Users,       path: "/admin/facilitators",       color: "text-blue-500 bg-blue-500/10",      roles: ["admin","manager"] },
     ],
   },
   {

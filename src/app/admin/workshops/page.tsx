@@ -21,6 +21,8 @@ type Filter = "current" | "upcoming" | "ended" | "all";
 const FILTERS: [Filter, string][] = [["current", "פעילות עכשיו"], ["upcoming", "עתידיות"], ["ended", "הסתיימו"], ["all", "הכול"]];
 type SortKey = "name" | "type" | "program" | "start" | "end" | "staff" | "participants";
 
+/** A one-off event (made from the calendar): one day, not a weekly series. */
+const isOneOff = (w: Workshop) => w.startDate === w.endDate;
 const fmt = (iso: string) => (isOpenStart(iso) || isOpenEnd(iso) ? "ללא" : format(parseISO(iso), "d.M.yy"));
 
 export default function WorkshopsPage() {
@@ -35,6 +37,8 @@ export default function WorkshopsPage() {
   const [typeFilter, setTypeFilter] = usePersisted("workshops.type", "");
   const [sortState, setSortState] = usePersisted<{ sort: SortKey; dir: Dir }>("workshops.sort", { sort: "start", dir: "asc" });
   const [grouped, setGrouped] = usePersisted("workshops.grouped", false);
+  // One-off events made in the calendar are stored as one-day "workshops"; by default the list shows only the recurring ones.
+  const [shape, setShape] = usePersisted<"series" | "oneoff" | "all">("workshops.shape", "series");
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState<{ from?: Workshop } | null>(null);
 
@@ -67,6 +71,7 @@ export default function WorkshopsPage() {
       if (programFilter && w.programId !== programFilter) return false;
       if (typeFilter && (w.kind || "workshop") !== typeFilter) return false;
       if (search && !w.name.includes(search)) return false;
+      if (shape !== "all" && (shape === "oneoff") !== isOneOff(w)) return false;
       if (filter === "current") return w.startDate <= today && w.endDate >= today;
       if (filter === "upcoming") return w.startDate > today;
       if (filter === "ended") return w.endDate < today;
@@ -83,7 +88,8 @@ export default function WorkshopsPage() {
     };
     return list.sort(cmp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workshops, filter, programFilter, typeFilter, search, today, sortState, types, refs]);
+  }, [workshops, filter, programFilter, typeFilter, search, today, sortState, types, refs, shape]);
+  const oneOffs = workshops.filter(isOneOff).length;
 
   const grouping = useMemo(() => {
     if (!grouped) return [["", rows]] as [string, Workshop[]][];
@@ -105,6 +111,7 @@ export default function WorkshopsPage() {
           <span className="text-sm text-[var(--foreground)]/45 tabular-nums">{rows.length}</span>
           <span className="flex-1" />
           <Link href="/admin/spaces" className={btnGhost}>מרחבים</Link>
+          <Link href="/admin/facilitators" className={btnGhost}>מנחים חיצוניים</Link>
           <button onClick={() => setCreating({})} className={`${btnPrimary} flex items-center gap-1.5`}>
             <Plus className="w-4 h-4" /> פעילות חדשה
           </button>
@@ -112,6 +119,8 @@ export default function WorkshopsPage() {
 
         <div className="px-4 md:px-6 py-4 space-y-3 max-w-7xl">
           <div className="flex flex-wrap items-center gap-2">
+            <Segmented label="סוג רשומה" value={shape} onChange={setShape}
+              options={[["series", "סדנאות קבועות"], ["oneoff", `חד-פעמיים${oneOffs ? ` (${oneOffs})` : ""}`], ["all", "הכול"]]} />
             <Segmented label="תקופה" value={filter} options={FILTERS} onChange={setFilter} />
             <select className={selectCls} value={programFilter} onChange={e => setProgramFilter(e.target.value)} aria-label="תוכנית">
               <option value="">כל התוכניות</option>

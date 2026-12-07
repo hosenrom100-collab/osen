@@ -59,11 +59,14 @@ type View = "week" | "day";
 const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "לפי איש צוות"], ["space", "לפי מרחב"]];
 const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["workshop", "סדנה"]];
 const VIEWS: [View, string][] = [["week", "שבוע"], ["day", "יום"]];
+const ZOOMS: [number, string][] = [[44, "צפוף"], [60, "רגיל"], [84, "מרווח"]];
 
 export default function SchedulePage() {
   const { user, isManager, role, roles } = useAuth();
   const today = toISO(new Date());
-  const [weekStart, setWeekStart] = useState(weekStartOf(new Date()));
+  // ?date=YYYY-MM-DD (a link from a workshop's session list) opens on that day.
+  const urlDate = (() => { try { const d = new URLSearchParams(window.location.search).get("date"); return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null; } catch { return null; } })();
+  const [weekStart, setWeekStart] = useState(() => weekStartOf(urlDate ? parseISO(urlDate) : new Date()));
   const dates = useMemo(() => weekDates(weekStart), [weekStart]);
   const { refs, types, workshops, changes, closures, absences, patients, duties, loading, reload: load } = useScheduleData(dates);
   const [mode, setMode] = useState<Mode>(() => readSaved<Mode>("mode", "program"));
@@ -86,7 +89,10 @@ export default function SchedulePage() {
   const [colorBy, setColorBy] = useState<ColorBy>(() => readSaved<ColorBy>("colorBy", "type"));
   const [focus, setFocus] = useState<string | null>(null);
   const [showTypes, setShowTypes] = useState(false);
-  const [creating, setCreating] = useState<{ date: string; programId?: string; start?: string; prefill?: EventPrefill } | null>(null);
+  const [creating, setCreating] = useState<{ date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill } | null>(null);
+  // Zoom: the height of an hour on the desktop grid (remembered in this browser).
+  const [hourPx, setHourPx] = useState<number>(() => readSaved<number>("hourPx", 60));
+  useEffect(() => save("hourPx", hourPx), [hourPx]);
   const [toast, setToast] = useState<{ text: string; undo?: () => Promise<void> } | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 8000); return () => clearTimeout(t); }, [toast]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -130,7 +136,7 @@ export default function SchedulePage() {
       window.history.replaceState(null, "", q.size ? `?${q}` : window.location.pathname);
     } catch { /* ignore */ }
   }, [mode, programSel, groupSel, view, colorBy]);
-  const [pickedDay, setSelectedDay] = useState(today);
+  const [pickedDay, setSelectedDay] = useState(() => urlDate || today);
   const [editing, setEditing] = useState<{ session: Session | null; extra?: { date: string; programId?: string } } | null>(null);
   // Attendance of one session, and who of each session of the week is marked away.
   const [attending, setAttending] = useState<Session | null>(null);
@@ -451,7 +457,7 @@ export default function SchedulePage() {
       } catch { setToast({ text: "השינוי לא נשמר. נסה שוב." }); }
     },
   } : undefined;
-  const addFor = (date: string, programId?: string) => (isManager && mode === "program" ? (start?: string) => setCreating({ date, programId, start }) : undefined);
+  const addFor = (date: string, programId?: string) => (isManager && mode === "program" ? (start?: string, end?: string) => setCreating({ date, programId, start, end }) : undefined);
   const laneGroups = onlyProgram && !groupSel[0] ? refs.groups.filter(g => g.programId === onlyProgram) : [];
   const weekLanes: "groups" | "stable" = (() => {
     const p = programOf(onlyProgram || "");
@@ -580,6 +586,14 @@ export default function SchedulePage() {
                     {COLOR_BY.map(([k, l]) => (
                       <li key={k}><button aria-pressed={colorBy === k} className={`w-full text-right px-3 py-1.5 hover:bg-[var(--foreground)]/5 ${colorBy === k ? "font-bold text-[var(--accent)]" : ""}`} onClick={() => { setColorBy(k); setFocus(null); setMenuOpen(false); }}>{l}</button></li>
                     ))}
+                    <li className="hidden md:block border-t border-[var(--border)] my-1" />
+                    <li className="hidden md:block px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">גובה שעה</li>
+                    <li className="hidden md:flex gap-1 px-3 pb-1.5">
+                      {ZOOMS.map(([px, l]) => (
+                        <button key={px} aria-pressed={hourPx === px} onClick={() => setHourPx(px)}
+                          className={`flex-1 h-7 rounded border text-xs ${hourPx === px ? "border-[var(--accent)] font-bold text-[var(--accent)]" : "border-[var(--border)] hover:bg-[var(--foreground)]/5"}`}>{l}</button>
+                      ))}
+                    </li>
                     <li className="border-t border-[var(--border)] my-1 md:hidden" />
                     <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50 md:hidden">קיבוץ</li>
                     {MODES.map(([k, l]) => (
@@ -599,6 +613,7 @@ export default function SchedulePage() {
                       {currentProgram && <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setSettingsFor(currentProgram.id); }}>הגדרות לוז: {currentProgram.name}</button></li>}
                       <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href="/admin/workshops">ניהול סדנאות</Link></li>
                       <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href="/admin/spaces">ניהול מרחבים</Link></li>
+                      <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href="/admin/facilitators">מנחים חיצוניים</Link></li>
                     </>}
                   </ul>
                 </>
@@ -640,7 +655,7 @@ export default function SchedulePage() {
           </p>
         ) : (
           <div className="md:px-4 md:pt-3 md:pb-6">
-            <TimeGrid {...common} columns={columns} mode={mode} groupName={groupName} laneMin={view === "day" ? 8.5 : 6.5} drag={dragApi} laneHints={laneHints} corner={view === "week" ? `שבוע ${getWeek(weekStart, { weekStartsOn: 0 })}` : undefined} />
+            <TimeGrid {...common} hourPx={hourPx} columns={columns} mode={mode} groupName={groupName} laneMin={view === "day" ? 8.5 : 6.5} drag={dragApi} laneHints={laneHints} corner={view === "week" ? `שבוע ${getWeek(weekStart, { weekStartsOn: 0 })}` : undefined} />
             <DayAgenda {...common} dates={dates} days={days} rows={rows} mode={mode} today={today} globalClosure={globalClosure} dayNote={instructorsNote}
               selected={selectedDay} setSelected={setSelectedDay} canEdit={isManager}
               groupChips={groupOptions.length > 1 ? groupOptions.map(g => ({ ...g, hue: groupHue(g.id, refs.groups, refs.programs) })) : undefined}

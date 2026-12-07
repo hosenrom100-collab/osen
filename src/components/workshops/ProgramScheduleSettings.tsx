@@ -6,6 +6,7 @@ import { db } from "@/lib/firebase/config";
 import { deleteField, doc, updateDoc } from "firebase/firestore";
 import { Plus, Trash2 } from "lucide-react";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "./Dialog";
+import { SpaceSelect } from "./SpaceSelect";
 import { ActivityKind, DAY_SHORT, DailyBlock, Group, Program } from "@/lib/workshops/types";
 import { ActivityType } from "@/lib/workshops/activityTypes";
 import { PROGRAM_HUES, groupHue, programHue, programShort } from "@/lib/workshops/colors";
@@ -130,10 +131,7 @@ export function ProgramScheduleSettings({ program, groups, locations, types, onC
                 <select className={`${fieldCls} col-span-2`} value={b.kind} onChange={e => patch(b.id, { kind: e.target.value as ActivityKind })}>
                   {blockTypes.concat(types.filter(t => t.band && t.archived && t.id === b.kind)).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                 </select>
-                <select className={`${fieldCls} col-span-2`} value={b.locationId || ""} onChange={e => patch(b.id, { locationId: e.target.value })} aria-label="מרחב">
-                  <option value="">ללא מרחב</option>
-                  {locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
+                <div className="col-span-2"><SpaceSelect value={b.locationId || ""} onChange={id => patch(b.id, { locationId: id })} locations={locations} /></div>
                 <input type="time" step={900} className={fieldCls} value={b.start} onChange={e => patch(b.id, { start: e.target.value })} />
                 <input type="time" step={900} className={fieldCls} value={b.end} onChange={e => patch(b.id, { end: e.target.value })} />
               </div>

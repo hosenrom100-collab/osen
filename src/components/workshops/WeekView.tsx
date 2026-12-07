@@ -6,7 +6,7 @@ import { dutyText } from "@/lib/workshops/duties";
 import { dayOf, fromMin as fmtMin, shortDate, toMin } from "@/lib/workshops/dates";
 import { MapPin, Plus } from "lucide-react";
 import { hueStyle } from "@/lib/workshops/colors";
-import { DayLanes, laneByFrame, laneByGroup, laneStable, timeRows } from "@/lib/workshops/lanes";
+import { DayLanes, LINEAR_STEP, laneByFrame, laneByGroup, laneStable, linearRows } from "@/lib/workshops/lanes";
 import { guestIdsOf } from "@/lib/workshops/transferCore";
 
 export interface Row { id: string; label: string; hue?: number; match: (s: Session) => boolean; closedReason: (date: string) => string | undefined }
@@ -62,7 +62,7 @@ function facts(s: Session, mode: Mode, c: Common, groups?: boolean) {
  * A session card. Its height follows its content (the grid row grows), so nothing is ever cut off.
  * Order of importance: name, then when/where, then who, then the note; small tags at the bottom.
  */
-function Card({ s, mode, c, groups, compact }: { s: Session; mode: Mode; c: Common; groups?: boolean; compact?: boolean }) {
+function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; c: Common; groups?: boolean; compact?: boolean; tight?: boolean }) {
   const t = hueStyle(c.hueOf(s));
   const f = facts(s, mode, c, groups);
   const oneOff = s.kind === "extra" || s.kind === "moved-in";
@@ -119,7 +119,14 @@ function Card({ s, mode, c, groups, compact }: { s: Session; mode: Mode; c: Comm
       <button onClick={() => { leave(); c.onOpen(s); }} onMouseEnter={enter} onMouseLeave={leave} onPointerDown={leave}
         aria-label={[`${s.start}–${s.end}`, s.workshopName, f.room && `מרחב ${f.room}`, f.staff, f.grp, f.count ? `${f.count} משתתפים${f.absent ? `, ${f.absent} חסרים` : ""}` : "", f.note, f.warn?.join(", ")].filter(Boolean).join(", ")}
         style={f.dead ? undefined : { backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar, borderInlineStartStyle: oneOff ? "dashed" : "solid", boxShadow: f.joint ? `inset 0 0 0 1px ${t.bar}, inset 0 0 0 3px ${t.fill}, inset 0 0 0 4px ${t.soft}` : undefined }}
-        className={`block w-full h-full text-start rounded-md px-2.5 py-1.5 md:px-2 md:py-1 border-s-[3px] transition-[filter,opacity] hover:brightness-[0.97] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-frame)] text-[var(--cal-muted)]" : "border-transparent"}`}>
+        className={`block w-full h-full overflow-hidden text-start rounded-md ${tight ? "px-1.5 py-0 flex items-center" : "px-2.5 py-1.5 md:px-2 md:py-1"} border-s-[3px] transition-[filter,opacity] hover:brightness-[0.97] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-frame)] text-[var(--cal-muted)]" : "border-transparent"}`}>
+        {tight ? (
+          <span className="flex items-center gap-1 min-w-0 w-full text-[12px] leading-none">
+            <span className={`truncate font-bold ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
+            <span className="shrink-0 tabular-nums text-[var(--cal-muted)]">{s.start}</span>
+            {f.warn && !f.dead && <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-[var(--cal-now)]" />}
+          </span>
+        ) : <>
         <span className="flex items-start gap-1.5">
           <span className={`flex-1 min-w-0 text-[15px] md:text-[13.5px] font-bold leading-snug line-clamp-2 ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
           <span className="flex items-center gap-1.5 pt-1 shrink-0">
@@ -149,6 +156,7 @@ function Card({ s, mode, c, groups, compact }: { s: Session; mode: Mode; c: Comm
             {f.warn && !f.dead && <span className="text-[#b42318] font-bold">{f.warn[0]}{f.warn.length > 1 ? ` (+${f.warn.length - 1})` : ""}</span>}
           </span>
         )}
+        </>}
       </button>
       {peek && <Peek s={s} f={f} rect={peek} c={c} accent={t.bar} />}
     </>
@@ -184,13 +192,13 @@ function Peek({ s, f, rect, c, accent }: { s: Session; f: ReturnType<typeof fact
 }
 
 /** Fixed daily entries (lunch, break, transport): a quiet hatched band, not a card. */
-function BandCard({ s, c, groups }: { s: Session; c: Common; groups?: boolean }) {
+function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boolean; tight?: boolean }) {
   const g = groups || c.showGroups || s.groupIds.length ? c.groupsOf(s.groupIds) : "";
   const room = c.roomOf(s.locationId);
   return (
     <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
       style={{ backgroundImage: "repeating-linear-gradient(135deg, rgba(43,33,27,0.04) 0 6px, transparent 6px 12px)" }}
-      className={`block w-full h-full text-start rounded-md px-2.5 py-0.5 md:px-2 bg-[var(--cal-ink)]/[0.04] text-[var(--cal-muted)] text-xs md:text-[11.5px] ${c.dim(s) ? "opacity-30" : ""}`}>
+      className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight truncate" : ""} bg-[var(--cal-ink)]/[0.04] text-[var(--cal-muted)] text-xs md:text-[11.5px] ${c.dim(s) ? "opacity-30" : ""}`}>
       <span className="font-semibold tabular-nums">{s.start}–{s.end}</span>{" "}
       <span className="font-semibold line-clamp-2">{s.workshopName}{g ? ` · ${g}` : ""}{room ? ` · ${room}` : ""}</span>
       {s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
@@ -198,8 +206,8 @@ function BandCard({ s, c, groups }: { s: Session; c: Common; groups?: boolean })
   );
 }
 
-function SessionCard({ s, mode, c, groups, compact }: { s: Session; mode: Mode; c: Common; groups?: boolean; compact?: boolean }) {
-  return s.band ? <BandCard s={s} c={c} groups={groups} /> : <Card s={s} mode={mode} c={c} groups={groups} compact={compact} />;
+function SessionCard({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; c: Common; groups?: boolean; compact?: boolean; tight?: boolean }) {
+  return s.band ? <BandCard s={s} c={c} groups={groups} tight={tight} /> : <Card s={s} mode={mode} c={c} groups={groups} compact={compact} tight={tight} />;
 }
 
 function useNowMinutes() {
@@ -225,7 +233,7 @@ export interface Column {
   frames?: { labels: string[]; hues: (number | undefined)[]; frameOf: (s: Session) => number[]; subs?: (string | undefined)[]; starts?: boolean[] }; // lane per frame (e.g. per program) when laneMode is "frames"
   groupIds?: string[];                // lane order when laneMode is "groups"
   showGroups?: boolean;               // name the group on each card (when lanes do not already)
-  onAdd?: (start?: string) => void;   // `start`: the clicked time, rounded to 15 minutes
+  onAdd?: (start?: string, end?: string) => void; // the clicked time (or the dragged range), rounded to 15 minutes
 }
 
 /**
@@ -244,7 +252,6 @@ function setUserSelect(v: string): string { const prev = document.body.style.use
 /** A frame's header: a solid band in its colour with white text, so frames tell apart at a glance. */
 const frameBand = (hue: number): React.CSSProperties => ({ backgroundColor: `hsl(${hue} 55% 38%)`, color: "#fff" });
 const STEP = 15;
-const PX_PER_MIN = 0.8; // desktop density: ~48px per hour, rows still grow to fit their text
 
 interface DragState {
   s: Session; mode: "move" | "resize"; x0: number; y0: number; started: boolean;
@@ -253,9 +260,10 @@ interface DragState {
   to: { date: string; start: string; end: string; col: number; lane?: number } | null;
 }
 
-export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: dragApi, laneHints, ...c }: Common & {
+export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: dragApi, laneHints, hourPx = 60, ...c }: Common & {
   columns: Column[]; mode: Mode; groupName: (id: string) => string; laneMin: number; corner?: string; drag?: DragApi;
   laneHints?: Record<string, number>; // workshop → remembered side
+  hourPx?: number;                    // height of one hour (zoom)
 }) {
   const now = useNowMinutes();
   const gridRef = useRef<HTMLDivElement>(null);
@@ -263,7 +271,9 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
   const dragRef = useRef<DragState | null>(null);
   const justDragged = useRef(false);
   const all = columns.flatMap(col => col.sessions);
-  const { times, covered, rowOf } = timeRows(all);
+  const { times, covered, rowOf } = linearRows(all);
+  const rowPx = (hourPx * LINEAR_STEP) / 60;
+  const PX_PER_MIN = hourPx / 60;
   const pref = new Map<string, number>(Object.entries(laneHints || {})); // workshop → lane, shared by all days so it stays on one side
   const laid: DayLanes[] = columns.map(col =>
     col.laneMode === "frames" && col.frames ? laneByFrame(col.sessions, col.frames.labels, col.frames.frameOf)
@@ -278,10 +288,7 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
   const cols = `2.75rem ${laid.map(l => `repeat(${l.lanes}, minmax(${(l.placed.length ? laneMin : 4.5) * (l.minLanes ?? l.lanes) / l.lanes}rem, ${1 / l.lanes}fr))`).join(" ")}`; // every column gets the same share of the width, however many cards stand side by side in it
   const rows = [
     "auto", ...(hasLabels ? ["auto"] : []),
-    ...(times.length < 2 ? ["minmax(96px, auto)"] : times.slice(0, -1).map((t, i) => {
-      const dur = times[i + 1] - t;
-      return covered[i] ? `minmax(${Math.max(Math.round(dur * PX_PER_MIN), 34)}px, auto)` : dur >= 60 ? "26px" : "10px";
-    })),
+    `repeat(${times.length - 1}, ${rowPx}px)`,
   ].join(" ");
 
   // Pointer → clock time, through the row rectangles actually on screen (rows are not linear in time).
@@ -348,6 +355,44 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
     dragRef.current = st;
     setDrag(st);
   };
+  // Drag on empty space to mark the time of a new event (as in Google Calendar); a plain click takes an hour.
+  const [sel, setSel] = useState<{ col: number; a: number; b: number; moved: boolean } | null>(null);
+  const selRef = useRef(sel);
+  const startSel = (e: React.PointerEvent, k: number) => {
+    if (e.button !== 0) return;
+    const tp = timeAt(e.clientY);
+    if (tp === null) return;
+    const a = Math.floor(tp / STEP) * STEP;
+    const st = { col: k, a, b: a + STEP, moved: false };
+    selRef.current = st; setSel(st);
+  };
+  const selecting = sel !== null;
+  const timeAtRef = useRef(timeAt);
+  const columnsRef = useRef(columns);
+  useEffect(() => { timeAtRef.current = timeAt; columnsRef.current = columns; });
+  useEffect(() => {
+    if (!selecting) return;
+    const move = (e: PointerEvent) => {
+      const st = selRef.current; const tp = timeAtRef.current(e.clientY);
+      if (!st || tp === null) return;
+      const b = Math.max(st.a + STEP, Math.ceil(tp / STEP) * STEP);
+      if (b === st.b) return;
+      const next = { ...st, b: Math.min(b, 1440), moved: true };
+      selRef.current = next; setSel(next);
+    };
+    const up = () => {
+      const st = selRef.current; selRef.current = null; setSel(null);
+      if (!st) return;
+      const add = columnsRef.current[st.col]?.onAdd;
+      const start = fmtMin(Math.min(1380, Math.max(0, st.a)));
+      add?.(start, st.moved ? fmtMin(Math.min(1439, st.b)) : undefined);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { selRef.current = null; setSel(null); } };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("keydown", key);
+    const prevSelect = setUserSelect("none");
+    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("keydown", key); setUserSelect(prevSelect); };
+  }, [selecting]);
+
   const dragging = drag !== null;
   useEffect(() => {
     if (!dragging) return;
@@ -382,7 +427,7 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
   const rowFor = (t: number) => Math.min(Math.max(times.findLastIndex(x => x <= t), 0), Math.max(times.length - 2, 0));
   // Hour labels: every covered round hour, plus an in-between time only when it is 25+ minutes from the last label.
   const labelAt = new Set<number>();
-  { let last = -999; times.slice(0, -1).forEach((t, i) => { if (covered[i] && (t % 60 === 0 || t - last >= 25)) { labelAt.add(t); last = t; } }); }
+  times.slice(0, -1).forEach(t => { if (t % 60 === 0) labelAt.add(t); });
   const hasSub = columns.some(col => col.sub);
   const hasToday = columns.some(col => col.today);
   const nowRow = now === null ? -1 : times.findIndex((t, i) => i < times.length - 1 && now >= t && now < times[i + 1]);
@@ -402,6 +447,9 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
         ))}
 
         {/* Hour lines stop at the gutter; a short tick joins them to it. Only round hours get a line. */}
+        {times.slice(0, -1).map((t, i) => t % 60 === 30 && (
+          <div key={`h${t}`} className="pointer-events-none border-t border-dotted border-[var(--cal-line-day)]" style={{ gridRow: HDR + 1 + i, gridColumn: "2 / -1" }} />
+        ))}
         {times.slice(0, -1).map((t, i) => t % 60 === 0 && (
           <div key={`l${t}`} className="pointer-events-none border-t border-[var(--cal-line-hour)]" style={{ gridRow: HDR + 1 + i, gridColumn: "2 / -1" }} />
         ))}
@@ -468,18 +516,17 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
                 );
               })}
               {col.onAdd && (
-                <button onClick={e => { const tp = timeAt(e.clientY); col.onAdd?.(tp === null ? undefined : fmtMin(Math.min(1380, Math.max(0, snap(tp))))); }} aria-label="הוסף מפגש חד-פעמי" title="לחיצה על שעה ריקה יוצרת אירוע בשעה הזו"
-                  className="group flex items-end justify-center pb-1 text-xs font-semibold text-transparent hover:text-[var(--cal-muted)] hover:bg-[var(--cal-ink)]/[0.025] focus-visible:text-[var(--cal-muted)]"
-                  style={{ gridRow: `${HDR + 1} / -1`, gridColumn: `${c1} / span ${l.lanes}` }}>
-                  <span className="flex items-center gap-1"><Plus className="w-3 h-3" />הוסף</span>
-                </button>
+                <button onPointerDown={e => startSel(e, k)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); col.onAdd?.(); } }}
+                  aria-label="הוסף מפגש חד-פעמי" title="לחיצה על שעה ריקה יוצרת אירוע; גרירה בוחרת את משך הזמן"
+                  className="cursor-cell hover:bg-[var(--cal-ink)]/[0.02] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                  style={{ gridRow: `${HDR + 1} / -1`, gridColumn: `${c1} / span ${l.lanes}` }} />
               )}
               {l.placed.map(({ s, lane, span }) => (
                 <div key={s.id} onPointerDown={e => startDrag(e, s, "move")}
                   onClickCapture={e => { if (justDragged.current) { e.stopPropagation(); e.preventDefault(); } }}
                   className={`group relative z-[1] hover:z-[18] focus-within:z-[18] min-w-0 [contain:inline-size] p-0.5 ${dragApi?.can(s) ? "cursor-grab active:cursor-grabbing" : ""} ${drag?.started && drag.s.id === s.id ? "opacity-40" : ""}`}
-                  style={{ gridRow: `${HDR + 1 + rowOf(s.start)} / ${HDR + 1 + rowOf(s.end)}`, gridColumn: `${c1 + lane} / span ${span}` }}>
-                  <SessionCard s={s} mode={mode} c={c} groups={col.showGroups} />
+                  style={{ gridRow: `${HDR + 1 + rowOf(s.start)} / ${HDR + 1 + Math.max(rowOf(s.end), rowOf(s.start) + 1)}`, gridColumn: `${c1 + lane} / span ${span}` }}>
+                  <SessionCard s={s} mode={mode} c={c} groups={col.showGroups} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
                   {dragApi?.can(s) && (
                     <div onPointerDown={e => { e.stopPropagation(); startDrag(e, s, "resize"); }} title="גרור לשינוי משך"
                       className="absolute inset-x-3 bottom-0.5 h-1.5 rounded-full bg-black/30 cursor-ns-resize opacity-0 group-hover:opacity-100 z-[2]" />
@@ -496,6 +543,15 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
             </div>
           );
         })}
+        {sel && (() => {
+          const from = rowFor(sel.a), upto = rowFor(sel.b - 1) + 1;
+          return (
+            <div className="pointer-events-none z-[6] rounded-md bg-[var(--btn)] text-white text-xs font-semibold px-2 py-1 shadow-md tabular-nums"
+              style={{ gridRow: `${HDR + 1 + from} / ${HDR + 1 + Math.max(upto, from + 1)}`, gridColumn: `${starts[sel.col] ?? 2} / span ${laid[sel.col]?.lanes ?? 1}` }}>
+              <span>אירוע חדש</span> <bdi dir="ltr">{fmtMin(sel.a)}–{fmtMin(Math.min(sel.b, 1439))}</bdi>
+            </div>
+          );
+        })()}
         {drag?.started && drag.to && (() => {
           const k = drag.to.col, from = rowFor(toMin(drag.to.start)), upto = rowFor(toMin(drag.to.end) - 1) + 1;
           return <div className="pointer-events-none z-[6] rounded-md border-2 border-dashed border-[var(--accent)] bg-[var(--accent-soft)]"

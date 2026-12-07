@@ -109,10 +109,12 @@ export interface Person {
   roles?: string[];       // staff only
   programIds?: string[];  // staff only: programs they are assigned to
   groupIds?: string[];    // staff only: groups they are assigned to
+  external?: boolean;     // a facilitator who is not an app user (see facilitators.ts)
+  archived?: boolean;     // kept only so past sessions still show the name; not offered in pickers
 }
 
 export const ROLE_LABEL: Record<string, string> = {
-  admin: "אדמין", manager: "מנהל/ת", instructor: "מדריך/ה", social_worker: 'עו"ס', employee: "עובד/ת", logistics: "לוגיסטיקה", accompanying_instructor: "מדריך/ה מלווה",
+  admin: "אדמין", manager: "מנהל/ת", instructor: "מדריך/ה", social_worker: 'עו"ס', employee: "עובד/ת", logistics: "לוגיסטיקה", accompanying_instructor: "מדריך/ה מלווה", external: "מנחה חיצוני",
 };
 
 export type SessionKind = "normal" | "cancelled" | "moved-away" | "moved-in" | "extra";

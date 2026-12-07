@@ -1,6 +1,8 @@
 "use client";
 
 import { SlotRow } from "@/components/workshops/SlotRow";
+import { StaffPicker } from "@/components/workshops/StaffPicker";
+import { SessionsOverview } from "@/components/workshops/SessionsOverview";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -248,24 +250,10 @@ export default function WorkshopDetailPage() {
             </div>
           </section>
 
-          {/* Staff */}
-          <section className="py-5 space-y-3">
-            <h2 className="text-sm font-bold">מעבירים <span className="font-normal text-[var(--foreground)]/50">({form.staffIds.length})</span></h2>
-            <ul className="grid sm:grid-cols-2 gap-x-4">
-              {refs.staff.map(s => {
-                const on = form.staffIds.includes(s.id);
-                const clash = clashFor(s.id);
-                return (
-                  <li key={s.id}>
-                    <label className="flex items-center gap-2 py-1.5 text-sm cursor-pointer">
-                      <input type="checkbox" checked={on} onChange={() => toggle("staffIds", s.id)} />
-                      <span className={on ? "font-bold" : ""}>{s.name}</span>
-                      {clash && <span className="text-xs text-amber-600">משובץ גם ב{clash}</span>}
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
+          {/* Staff (app users and external facilitators) */}
+          <section className="py-5">
+            <StaffPicker label="מעבירים" staff={refs.staff} selected={form.staffIds} onChange={ids => set({ staffIds: ids })}
+              programId={form.programId} groupIds={form.groupIds} busyOf={id => { const c = clashFor(id); return c ? `משובץ/ת גם ב${c}` : undefined; }} />
           </section>
 
           {/* Participants */}
@@ -301,23 +289,11 @@ export default function WorkshopDetailPage() {
             </ul>
           </section>
 
-          {/* Sessions */}
+          {/* Sessions: a summary, what is next and what changed; the full list folds by month. */}
           <section className="py-5 space-y-2">
-            <h2 className="text-sm font-bold">כל המפגשים <span className="font-normal text-[var(--foreground)]/50">({sessions.filter(s => s.kind !== "cancelled" && s.kind !== "moved-away").length})</span></h2>
-            {dirty && <p className="text-xs text-amber-600">הרשימה מתעדכנת לאחר שמירה.</p>}
-            <ul className="divide-y divide-[var(--border)] text-sm">
-              {sessions.map(s => (
-                <li key={s.id} className={`py-1.5 flex gap-3 tabular-nums ${s.kind === "cancelled" || s.kind === "moved-away" ? "text-[var(--foreground)]/40 line-through" : ""}`}>
-                  <span className="w-24">יום {DAY_SHORT[dayOf(s.date)]} {shortDate(s.date)}</span>
-                  <span className="w-28">{s.start}–{s.end}</span>
-                  <span className="flex-1 no-underline">{s.staffIds.map(nameOf).join(", ")}{roomName(s.locationId) ? ` · ${roomName(s.locationId)}` : ""}</span>
-                  <span className="text-xs no-underline">
-                    {s.kind === "cancelled" ? "בוטל" : s.kind === "moved-away" ? "הוזז" : s.kind === "moved-in" ? "הוזז אליו" : s.kind === "extra" ? "נוסף" : s.change ? "שונה" : ""}
-                  </span>
-                </li>
-              ))}
-              {sessions.length === 0 && <li className="py-3 text-[var(--foreground)]/50">אין מפגשים. בדוק שהסדנה פעילה, שיש לה מפגשים שבועיים ושהימים תואמים לימי הפעילות של התוכנית.</li>}
-            </ul>
+            <h2 className="text-sm font-bold">מפגשים</h2>
+            <SessionsOverview sessions={sessions} today={toISO(new Date())} nameOf={nameOf} roomName={roomName}
+              note={dirty ? <p className="text-xs text-amber-600">הרשימה מתעדכנת לאחר שמירה.</p> : undefined} />
           </section>
 
           {marks.length > 0 && (() => {
