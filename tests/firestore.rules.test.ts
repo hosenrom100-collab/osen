@@ -308,10 +308,9 @@ test("an unauthenticated visitor cannot delete a program", async () => {
   await assertFails(deleteDoc(doc(env.unauthenticatedContext().firestore(), "programs", "p1")));
 });
 
-test("external facilitators: managers write ext_ ids only, staff read", async () => {
-  const f = { name: "מנחה אורח", active: true };
-  await assertSucceeds(setDoc(doc(as("manager"), "facilitators", "ext_abc123"), f));
-  await assertFails(setDoc(doc(as("manager"), "facilitators", "abc123"), f)); // must look external, so it never collides with a user id
-  await assertFails(setDoc(doc(as("staff"), "facilitators", "ext_def456"), f));
-  await assertSucceeds(getDoc(doc(as("staff"), "facilitators", "ext_abc123")));
+test("external facilitators live in settings/facilitators: managers write, staff read", async () => {
+  const f = { list: { ext_abc123: { name: "מנחה אורח", active: true } } };
+  await assertSucceeds(setDoc(doc(as("manager"), "settings", "facilitators"), f));
+  await assertFails(setDoc(doc(as("staff"), "settings", "facilitators"), f));
+  await assertSucceeds(getDoc(doc(as("staff"), "settings", "facilitators")));
 });

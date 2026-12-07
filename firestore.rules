@@ -347,11 +347,6 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow write: if isManager();
     }
-    // Facilitators who are not app users (lead sessions, no account). Ids start with "ext_".
-    match /facilitators/{docId} {
-      allow read: if isAuthenticated();
-      allow write: if isManager() && docId.matches('ext_.*');
-    }
     match /rehab_workers/{docId} {
       allow read: if isAuthenticated();
       allow write: if isManager();

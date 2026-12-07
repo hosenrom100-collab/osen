@@ -15,8 +15,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const { token } = await params;
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return new Response("Not found", { status: 404 });
   const users = await adminDb.collection("users").where("icsToken", "==", token).limit(1).get();
-  const guests = users.empty ? await adminDb.collection("facilitators").where("icsToken", "==", token).limit(1).get() : null;
-  const me = users.empty ? guests?.docs.find(d => d.data().active !== false) : users.docs[0];
+  // Not a user: maybe an external facilitator (kept in one settings document, see facilitators.ts).
+  const guestList = users.empty ? ((await adminDb.collection("settings").doc("facilitators").get()).data()?.list || {}) as Record<string, { name?: string; icsToken?: string; active?: boolean }> : {};
+  const guest = Object.entries(guestList).find(([, x]) => x.icsToken === token && x.active !== false);
+  const me = users.empty ? (guest ? { id: guest[0], name: guest[1].name || "" } : null) : { id: users.docs[0].id, name: users.docs[0].data().displayName || users.docs[0].data().name || "" };
   if (!me) return new Response("Not found", { status: 404 });
 
   const today = new Date();
@@ -37,7 +39,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
 
   const mine = buildSessions(dates, workshops, programs, changes, closures)
     .filter(s => !s.fixedBlock && s.kind !== "cancelled" && s.kind !== "moved-away" && s.staffIds.includes(me.id));
-  const name = `הלוז שלי · ${me.data().displayName || me.data().name || ""}`.trim();
+  const name = `הלוז שלי · ${me.name}`.trim();
   return new Response(buildIcs(name, mine, id => (id ? rooms.get(id) : undefined), new Date().toISOString()), {
     headers: { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "private, max-age=600" },
   });

@@ -8,6 +8,8 @@ import { Person } from "./types";
  */
 export const EXT_PREFIX = "ext_";
 export const isExternalId = (id: string) => id.startsWith(EXT_PREFIX);
+/** The settings document that holds the external facilitators (see facilitators.ts). */
+export const FACILITATORS_DOC = "facilitators";
 
 export interface Facilitator {
   id: string;

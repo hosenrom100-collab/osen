@@ -1,7 +1,8 @@
 import { db } from "@/lib/firebase/config";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { Group, Person, Program, STAFF_ROLES } from "./types";
-import { facilitatorAsPerson, isExternalId } from "./facilitatorsCore";
+import { isExternalId } from "./facilitatorsCore";
+import { facilitatorAsPerson, loadFacilitators } from "./facilitators";
 import { approvedDays } from "@/lib/attendance/staffAbsence";
 import { loadApprovedAbsences } from "@/lib/attendance/staffAbsenceData";
 
@@ -13,12 +14,12 @@ export interface Refs {
 }
 
 export async function loadRefs(): Promise<Refs> {
-  const [progSnap, userSnap, locSnap, groupSnap, extSnap] = await Promise.all([
+  const [progSnap, userSnap, locSnap, groupSnap, extList] = await Promise.all([
     getDocs(collection(db, "programs")),
     getDocs(collection(db, "users")),
     getDocs(collection(db, "locations")),
     getDocs(collection(db, "groups")),
-    getDocs(collection(db, "facilitators")).catch(() => null), // not deployed yet / not allowed: no external facilitators
+    loadFacilitators().catch(() => []),
   ]);
   const programs: Program[] = progSnap.docs
     .filter(d => (d.data().status || "active") === "active")
@@ -44,7 +45,7 @@ export async function loadRefs(): Promise<Refs> {
         programIds: (u.assignedProgramIds || []) as string[], groupIds: (u.assignedGroupIds || []) as string[],
       } as Person;
     })
-    .concat((extSnap?.docs || []).map(d => facilitatorAsPerson({ id: d.id, name: d.data().name || "ללא שם", programIds: d.data().programIds, active: d.data().active })))
+    .concat(extList.map(facilitatorAsPerson))
     .sort((a, b) => a.name.localeCompare(b.name, "he"));
   const locations: Person[] = locSnap.docs
     .filter(d => d.data().active !== false)

@@ -4,14 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { db } from "@/lib/firebase/config";
-import { collection, doc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 import { Archive, ArchiveRestore, CalendarPlus, Pencil, Plus } from "lucide-react";
 import { newIcsToken } from "@/lib/workshops/icsToken";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "@/components/workshops/Dialog";
 import { PageSkeleton } from "@/components/ui/Skeleton";
 import { Segmented, WHITE_VARS, selectCls } from "@/components/workshops/ListKit";
 import { usePersisted } from "@/lib/usePersisted";
-import { Facilitator, newFacilitatorId } from "@/lib/workshops/facilitators";
+import { Facilitator, loadFacilitators, newFacilitatorId, saveFacilitator } from "@/lib/workshops/facilitators";
 import { Program, Workshop } from "@/lib/workshops/types";
 
 type Status = "active" | "archived" | "all";
@@ -29,11 +29,8 @@ export default function FacilitatorsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [fSnap, wSnap, pSnap] = await Promise.all([getDocs(collection(db, "facilitators")), getDocs(collection(db, "workshops")), getDocs(collection(db, "programs"))]);
-      setList(fSnap.docs.map(d => {
-        const x = d.data();
-        return { id: d.id, name: x.name || "", phone: x.phone || "", email: x.email || "", notes: x.notes || "", programIds: x.programIds || [], active: x.active !== false, icsToken: x.icsToken || "" };
-      }).sort((a, b) => a.name.localeCompare(b.name, "he")));
+      const [fList, wSnap, pSnap] = await Promise.all([loadFacilitators(), getDocs(collection(db, "workshops")), getDocs(collection(db, "programs"))]);
+      setList(fList);
       setWorkshops(wSnap.docs.map(d => ({ id: d.id, ...d.data() } as Workshop)));
       setPrograms(pSnap.docs.filter(d => (d.data().status || "active") === "active").map(d => ({ id: d.id, name: d.data().name })).sort((a, b) => a.name.localeCompare(b.name, "he")));
     } catch { setError("טעינת המנחים נכשלה"); }
@@ -53,8 +50,7 @@ export default function FacilitatorsPage() {
       notes: (editing.notes || "").trim(), programIds: editing.programIds || [], active: editing.active !== false,
     };
     try {
-      if (editing.id) await updateDoc(doc(db, "facilitators", editing.id), data);
-      else await setDoc(doc(db, "facilitators", newFacilitatorId()), { ...data, createdAt: serverTimestamp() });
+      await saveFacilitator(editing.id || newFacilitatorId(), data, !editing.id);
       setEditing(null); load();
     } catch { setError("השמירה נכשלה"); }
   };
@@ -62,11 +58,11 @@ export default function FacilitatorsPage() {
   const [linkFor, setLinkFor] = useState<(Facilitator & { icsToken?: string }) | null>(null);
   const openLink = async (f: Facilitator & { icsToken?: string }) => {
     let token = f.icsToken;
-    if (!token) { token = newIcsToken(); await updateDoc(doc(db, "facilitators", f.id), { icsToken: token }); setList(l => l.map(x => (x.id === f.id ? { ...x, icsToken: token } : x))); }
+    if (!token) { token = newIcsToken(); await saveFacilitator(f.id, { icsToken: token }); setList(l => l.map(x => (x.id === f.id ? { ...x, icsToken: token } : x))); }
     setLinkFor({ ...f, icsToken: token });
   };
-  const renewLink = async (f: Facilitator) => { const token = newIcsToken(); await updateDoc(doc(db, "facilitators", f.id), { icsToken: token }); setList(l => l.map(x => (x.id === f.id ? { ...x, icsToken: token } : x))); setLinkFor({ ...f, icsToken: token }); };
-  const toggleArchive = async (f: Facilitator) => { await updateDoc(doc(db, "facilitators", f.id), { active: !f.active }); load(); };
+  const renewLink = async (f: Facilitator) => { const token = newIcsToken(); await saveFacilitator(f.id, { icsToken: token }); setList(l => l.map(x => (x.id === f.id ? { ...x, icsToken: token } : x))); setLinkFor({ ...f, icsToken: token }); };
+  const toggleArchive = async (f: Facilitator) => { await saveFacilitator(f.id, { active: !f.active }); load(); };
 
   if (loading) return <PageSkeleton />;
   const programName = (id: string) => programs.find(p => p.id === id)?.name;
