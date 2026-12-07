@@ -7,13 +7,17 @@ import { addDays } from "date-fns";
 
 export const dynamic = "force-dynamic";
 
-/** Personal calendar feed: the sessions of one staff member, from 4 weeks back to 3 months ahead. The secret is the token in the link. */
+/**
+ * Personal calendar feed: the sessions of one staff member — an app user or an external facilitator —
+ * from 4 weeks back to 3 months ahead. The secret is the token in the link.
+ */
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return new Response("Not found", { status: 404 });
   const users = await adminDb.collection("users").where("icsToken", "==", token).limit(1).get();
-  if (users.empty) return new Response("Not found", { status: 404 });
-  const me = users.docs[0];
+  const guests = users.empty ? await adminDb.collection("facilitators").where("icsToken", "==", token).limit(1).get() : null;
+  const me = users.empty ? guests?.docs.find(d => d.data().active !== false) : users.docs[0];
+  if (!me) return new Response("Not found", { status: 404 });
 
   const today = new Date();
   const dates = rangeDates(toISO(addDays(today, -28)), toISO(addDays(today, 92)));

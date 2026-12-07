@@ -5,7 +5,8 @@ import Link from "next/link";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { db } from "@/lib/firebase/config";
 import { collection, doc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
-import { Archive, ArchiveRestore, Pencil, Plus } from "lucide-react";
+import { Archive, ArchiveRestore, CalendarPlus, Pencil, Plus } from "lucide-react";
+import { newIcsToken } from "@/lib/workshops/icsToken";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "@/components/workshops/Dialog";
 import { PageSkeleton } from "@/components/ui/Skeleton";
 import { Segmented, WHITE_VARS, selectCls } from "@/components/workshops/ListKit";
@@ -17,7 +18,7 @@ type Status = "active" | "archived" | "all";
 
 /** Facilitators who are not app users: guest artists, outside therapists. They can lead sessions like any staff member. */
 export default function FacilitatorsPage() {
-  const [list, setList] = useState<Facilitator[]>([]);
+  const [list, setList] = useState<(Facilitator & { icsToken?: string })[]>([]);
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [programs, setPrograms] = useState<Pick<Program, "id" | "name">[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,7 +32,7 @@ export default function FacilitatorsPage() {
       const [fSnap, wSnap, pSnap] = await Promise.all([getDocs(collection(db, "facilitators")), getDocs(collection(db, "workshops")), getDocs(collection(db, "programs"))]);
       setList(fSnap.docs.map(d => {
         const x = d.data();
-        return { id: d.id, name: x.name || "", phone: x.phone || "", email: x.email || "", notes: x.notes || "", programIds: x.programIds || [], active: x.active !== false };
+        return { id: d.id, name: x.name || "", phone: x.phone || "", email: x.email || "", notes: x.notes || "", programIds: x.programIds || [], active: x.active !== false, icsToken: x.icsToken || "" };
       }).sort((a, b) => a.name.localeCompare(b.name, "he")));
       setWorkshops(wSnap.docs.map(d => ({ id: d.id, ...d.data() } as Workshop)));
       setPrograms(pSnap.docs.filter(d => (d.data().status || "active") === "active").map(d => ({ id: d.id, name: d.data().name })).sort((a, b) => a.name.localeCompare(b.name, "he")));
@@ -57,6 +58,14 @@ export default function FacilitatorsPage() {
       setEditing(null); load();
     } catch { setError("השמירה נכשלה"); }
   };
+  // A personal, always-current calendar link (Google Calendar / iPhone) the facilitator can subscribe to.
+  const [linkFor, setLinkFor] = useState<(Facilitator & { icsToken?: string }) | null>(null);
+  const openLink = async (f: Facilitator & { icsToken?: string }) => {
+    let token = f.icsToken;
+    if (!token) { token = newIcsToken(); await updateDoc(doc(db, "facilitators", f.id), { icsToken: token }); setList(l => l.map(x => (x.id === f.id ? { ...x, icsToken: token } : x))); }
+    setLinkFor({ ...f, icsToken: token });
+  };
+  const renewLink = async (f: Facilitator) => { const token = newIcsToken(); await updateDoc(doc(db, "facilitators", f.id), { icsToken: token }); setList(l => l.map(x => (x.id === f.id ? { ...x, icsToken: token } : x))); setLinkFor({ ...f, icsToken: token }); };
   const toggleArchive = async (f: Facilitator) => { await updateDoc(doc(db, "facilitators", f.id), { active: !f.active }); load(); };
 
   if (loading) return <PageSkeleton />;
@@ -102,6 +111,7 @@ export default function FacilitatorsPage() {
                       </div>
                       {f.notes && <div className="text-xs text-[var(--foreground)]/55 mt-0.5">{f.notes}</div>}
                     </div>
+                    {f.active && <button onClick={() => openLink(f)} aria-label="קישור ללו״ז" title="קישור ללו״ז של המנחה ביומן הטלפון" className="p-2 text-[var(--foreground)]/55 hover:text-[var(--foreground)]"><CalendarPlus className="w-4 h-4" /></button>}
                     <button onClick={() => setEditing(f)} aria-label="עריכה" className="p-2 text-[var(--foreground)]/55 hover:text-[var(--foreground)]"><Pencil className="w-4 h-4" /></button>
                     <button onClick={() => toggleArchive(f)} aria-label={f.active ? "העברה לארכיון" : "החזרה מהארכיון"} title={f.active ? "העברה לארכיון" : "החזרה מהארכיון"} className="p-2 text-[var(--foreground)]/55 hover:text-[var(--foreground)]">
                       {f.active ? <Archive className="w-4 h-4" /> : <ArchiveRestore className="w-4 h-4" />}
@@ -112,6 +122,23 @@ export default function FacilitatorsPage() {
             </ul>
           )}
         </div>
+        {linkFor && (() => {
+          const url = `${window.location.origin}/api/ics/${linkFor.icsToken}`;
+          const msg = `שלום ${linkFor.name}, זה קישור ללו״ז שלך בחוות רום. הוא מתעדכן לבד. ב-Google Calendar: הוספת יומן ← מכתובת URL. באייפון: הגדרות ← יומן ← חשבונות ← הוספת חשבון ← מנוי.\n${url}`;
+          const phone = (linkFor.phone || "").replace(/\D/g, "").replace(/^0/, "972");
+          return (
+            <Dialog title={`הלו״ז של ${linkFor.name}`} subtitle="קישור אישי שמציג ביומן הטלפון של המנחה את המפגשים שלו בלבד, ומתעדכן לבד." onClose={() => setLinkFor(null)}
+              footer={<button className={btnGhost} onClick={() => setLinkFor(null)}>סגור</button>}>
+              <input readOnly dir="ltr" value={url} onFocus={e => e.currentTarget.select()} className={fieldCls} />
+              <div className="flex flex-wrap gap-2">
+                <button className={btnPrimary} onClick={() => navigator.clipboard.writeText(msg).catch(() => {})}>העתק הודעה עם הקישור</button>
+                <a className={btnGhost} target="_blank" rel="noopener noreferrer" href={`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`}>שליחה בוואטסאפ</a>
+                <button className="text-sm text-rose-600 underline" onClick={() => renewLink(linkFor)}>קישור חדש (מבטל את הישן)</button>
+              </div>
+              <p className="text-xs text-[var(--foreground)]/55">כל מי שמחזיק בקישור רואה את המפגשים של המנחה. אם הקישור הגיע למי שלא צריך, צרו קישור חדש.</p>
+            </Dialog>
+          );
+        })()}
         {editing && (
           <Dialog title={editing.id ? "עריכת מנחה" : "מנחה חדש"} onClose={() => setEditing(null)}
             footer={<><button className={btnGhost} onClick={() => setEditing(null)}>ביטול</button><button className={btnPrimary} onClick={save} disabled={!editing.name?.trim()}>שמירה</button></>}>

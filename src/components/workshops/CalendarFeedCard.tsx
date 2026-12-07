@@ -5,7 +5,7 @@ import { deleteField, doc, getDoc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
 import { useAuth } from "@/context/AuthContext";
 
-const newToken = () => { const a = new Uint8Array(24); crypto.getRandomValues(a); return btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, ""); };
+import { newIcsToken as newToken } from "@/lib/workshops/icsToken";
 
 /** "Add my schedule to my phone's calendar": a private link that stays up to date. A new link cancels the old one. */
 export function CalendarFeedCard() {
