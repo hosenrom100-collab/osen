@@ -137,7 +137,7 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
           </span>
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs md:text-[11.5px] tabular-nums">
-          <span className="font-semibold text-[var(--cal-muted)]">{s.start}–{s.end}</span>
+          <bdi dir="ltr" className="font-semibold text-[var(--cal-muted)]">{s.start}–{s.end}</bdi>
           {s.kind === "cancelled" && <span className="font-bold text-[#b42318]">בוטל</span>}
           {showRoom && (
             <span className="inline-flex items-center gap-1 max-w-full px-1.5 rounded bg-white/80 font-bold" style={{ color: t.ink }}>
@@ -178,7 +178,7 @@ function Peek({ s, f, rect, c, accent }: { s: Session; f: ReturnType<typeof fact
     <div role="tooltip" dir="rtl" className="fixed z-[80] pointer-events-none rounded-xl bg-white text-[var(--cal-ink)] border border-[var(--cal-frame)] shadow-[0_8px_28px_rgba(0,0,0,0.16)] p-3 text-start"
       style={{ left, top, width: W, borderInlineStart: `4px solid ${accent}` }}>
       <div className="text-[15px] font-bold leading-snug">{s.workshopName}</div>
-      <div className="text-xs text-[var(--cal-muted)] tabular-nums mt-0.5">{s.date.split("-").reverse().slice(0, 2).join(".")} · {s.start}–{s.end}{f.special ? ` · ${f.special}` : ""}</div>
+      <div className="text-xs text-[var(--cal-muted)] tabular-nums mt-0.5">{s.date.split("-").reverse().slice(0, 2).join(".")} · <bdi dir="ltr">{s.start}–{s.end}</bdi>{f.special ? ` · ${f.special}` : ""}</div>
       <dl className="mt-2 space-y-1 text-[13px]">
         {rows.map(([k, v]) => <div key={k} className="flex gap-2"><dt className="w-14 shrink-0 text-[var(--cal-faint)]">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
         {f.count ? <div className="flex gap-2"><dt className="w-14 shrink-0 text-[var(--cal-faint)]">{f.staffOnly ? "בצוות" : "משתתפים"}</dt><dd className="min-w-0 break-words">{f.count}{names.length ? ` · ${names.slice(0, 24).join(", ")}${names.length > 24 ? ` ועוד ${names.length - 24}` : ""}` : ""}</dd></div> : null}
@@ -257,7 +257,7 @@ function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boo
     <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
       style={{ backgroundImage: "repeating-linear-gradient(135deg, rgba(43,33,27,0.04) 0 6px, transparent 6px 12px)" }}
       className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight truncate" : ""} bg-[var(--cal-ink)]/[0.04] text-[var(--cal-muted)] text-xs md:text-[11.5px] ${c.dim(s) ? "opacity-30" : ""}`}>
-      <span className="font-semibold tabular-nums">{s.start}–{s.end}</span>{" "}
+      <bdi dir="ltr" className="font-semibold tabular-nums">{s.start}–{s.end}</bdi>{" "}
       <span className="font-semibold line-clamp-2">{s.workshopName}{g ? ` · ${g}` : ""}{room ? ` · ${room}` : ""}</span>
       {s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
     </button>
@@ -647,7 +647,7 @@ export function TimeGrid({ columns, mode, groupName, laneMin, corner, drag: drag
         return (
           <div className="fixed z-[60] pointer-events-none px-3 py-2 rounded-lg bg-[#243e58] text-white text-xs shadow-[0_8px_24px_rgba(0,0,0,0.3)] max-w-[16rem]" style={{ left: drag.x + 14, top: drag.y + 14 }} dir="rtl">
             <div className="font-bold text-[13px]">{drag.s.workshopName}</div>
-            <div className="tabular-nums mt-0.5">{d !== drag.s.date ? `${shortDate(d)} · ` : ""}{drag.to.start}–{drag.to.end}</div>
+            <div className="tabular-nums mt-0.5">{d !== drag.s.date ? `${shortDate(d)} · ` : ""}<bdi dir="ltr">{drag.to.start}–{drag.to.end}</bdi></div>
             {warn && <div className="mt-1 text-[#ffb4a8] font-semibold">{warn}</div>}
             {drag.mode === "move" && <div className="mt-1 opacity-70">Ctrl להעתקה</div>}
           </div>

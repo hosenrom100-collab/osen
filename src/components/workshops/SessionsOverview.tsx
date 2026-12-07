@@ -39,7 +39,7 @@ export function SessionsOverview({ sessions, today, nameOf, roomName, note }: {
       <Link href={`/schedule?date=${s.date}&view=day&program=${s.programId}`} title="פתיחה ביומן"
         className={`py-1.5 px-1 -mx-1 rounded flex gap-3 tabular-nums hover:bg-[var(--foreground)]/[0.04] ${gone(s) ? "text-[var(--foreground)]/40" : ""}`}>
         <span className={`w-24 shrink-0 ${gone(s) ? "line-through" : ""}`}>יום {DAY_SHORT[dayOf(s.date)]} {shortDate(s.date)}</span>
-        <span className={`w-24 shrink-0 ${gone(s) ? "line-through" : ""}`}>{s.start}–{s.end}</span>
+        <span className={`w-24 shrink-0 ${gone(s) ? "line-through" : ""}`}><bdi dir="ltr">{s.start}–{s.end}</bdi></span>
         <span className="flex-1 min-w-0 truncate">{s.staffIds.map(nameOf).join(", ")}{roomName(s.locationId) ? ` · ${roomName(s.locationId)}` : ""}</span>
         {kindLabel(s) && <span className="text-xs px-1.5 rounded bg-amber-100 text-amber-800 h-fit">{kindLabel(s)}</span>}
       </Link>
