@@ -8,9 +8,10 @@ import { pastel } from "@/lib/workshops/activityTypes";
  * Dialog on desktop, bottom sheet on phones. Title + a line of context (what / when / where),
  * an optional colour accent, and a footer for the actions. Esc closes; focus moves in and comes back.
  */
-export function Dialog({ title, subtitle, accent, onClose, children, footer, wide }: {
+export function Dialog({ title, subtitle, accent, onClose, children, footer, wide, side }: {
   title: string; subtitle?: React.ReactNode; accent?: number; onClose: () => void;
   children: React.ReactNode; footer?: React.ReactNode; wide?: boolean;
+  side?: boolean; // desktop: a full-height panel at the edge of the screen with the calendar still visible (as in Google Calendar)
 }) {
   const box = useRef<HTMLDivElement>(null);
   // Callers pass inline closers; keep the latest one in a ref so the effect below runs once per open,
@@ -37,11 +38,11 @@ export function Dialog({ title, subtitle, accent, onClose, children, footer, wid
 
   const bar = accent !== undefined ? pastel(accent).bar : undefined;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" dir="rtl">
-      <div className="sheet-backdrop absolute inset-0 bg-black/35 backdrop-blur-[2px]" style={{ animation: "sheet-fade 160ms ease-out" }} onClick={onClose} />
+    <div className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${side ? "md:items-stretch md:justify-end md:p-0" : ""}`} dir="rtl">
+      <div className={`sheet-backdrop absolute inset-0 bg-black/35 backdrop-blur-[2px] ${side ? "md:bg-black/10 md:backdrop-blur-none" : ""}`} style={{ animation: "sheet-fade 160ms ease-out" }} onClick={onClose} />
       <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
         style={{ animation: "sheet-up 200ms cubic-bezier(.2,.8,.2,1)" }}
-        className={`sheet-anim relative w-full ${wide ? "sm:max-w-xl" : "sm:max-w-md"} max-h-[88vh] flex flex-col outline-none bg-[var(--card-bg)] text-[var(--foreground)] rounded-t-2xl sm:rounded-2xl text-right shadow-[0_1px_2px_rgba(0,0,0,0.08),0_16px_48px_rgba(0,0,0,0.18)] overflow-hidden sm:[animation-name:sheet-pop]`}>
+        className={`sheet-anim relative w-full ${wide ? "sm:max-w-xl" : "sm:max-w-md"} max-h-[88vh] flex flex-col outline-none bg-[var(--card-bg)] text-[var(--foreground)] rounded-t-2xl sm:rounded-2xl text-right shadow-[0_1px_2px_rgba(0,0,0,0.08),0_16px_48px_rgba(0,0,0,0.18)] overflow-hidden sm:[animation-name:sheet-pop] ${side ? "md:max-w-[30rem] md:max-h-none md:h-full md:rounded-none md:border-s md:border-[var(--border)] md:[animation-name:sheet-side]" : ""}`}>
         <div className="sm:hidden mx-auto mt-2 h-1 w-9 rounded-full bg-[var(--foreground)]/15 shrink-0" aria-hidden />
         <div className="flex items-start gap-3 px-5 pt-4 pb-3 shrink-0">
           {bar && <span className="mt-1 w-1 self-stretch rounded-full shrink-0" style={{ backgroundColor: bar }} aria-hidden />}

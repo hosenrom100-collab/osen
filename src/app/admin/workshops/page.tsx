@@ -7,6 +7,7 @@ import { RoleGuard } from "@/components/auth/RoleGuard";
 import { db } from "@/lib/firebase/config";
 import { addDoc, collection, getDocs, serverTimestamp } from "firebase/firestore";
 import { Plus, Copy } from "lucide-react";
+import { NewEventDialog } from "@/components/workshops/NewEventDialog";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "@/components/workshops/Dialog";
 import { Segmented, SortTh, TypeBadge, WHITE_VARS, nextSort, selectCls, Dir } from "@/components/workshops/ListKit";
 import { usePersisted } from "@/lib/usePersisted";
@@ -22,7 +23,7 @@ const FILTERS: [Filter, string][] = [["current", "פעילות עכשיו"], ["u
 type SortKey = "name" | "type" | "program" | "start" | "end" | "staff" | "participants";
 
 /** A one-off event (made from the calendar): one day, not a weekly series. */
-const isOneOff = (w: Workshop) => w.startDate === w.endDate;
+const isOneOff = (w: Workshop) => w.oneOff ?? w.startDate === w.endDate;
 const fmt = (iso: string) => (isOpenStart(iso) || isOpenEnd(iso) ? "ללא" : format(parseISO(iso), "d.M.yy"));
 
 export default function WorkshopsPage() {
@@ -192,7 +193,9 @@ export default function WorkshopsPage() {
           ))}
         </div>
 
-        {creating && <NewWorkshopDialog refs={refs} types={types} from={creating.from} onClose={() => setCreating(null)}
+        {creating && !creating.from && <NewEventDialog refs={refs} types={types} initial={{ date: today, programId: programFilter || undefined, recurring: true }}
+          onClose={() => setCreating(null)} onSaved={id => router.push(`/admin/workshops/${id}`)} />}
+        {creating?.from && <NewWorkshopDialog refs={refs} types={types} from={creating.from} onClose={() => setCreating(null)}
           onCreated={id => router.push(`/admin/workshops/${id}`)} />}
       </div>
     </RoleGuard>

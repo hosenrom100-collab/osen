@@ -29,6 +29,7 @@ export interface Workshop {
   participantIds: string[];
   notes?: string;
   status: "draft" | "active" | "cancelled";
+  oneOff?: boolean; // a single event made in the calendar, not a weekly series (older docs: startDate === endDate)
 }
 
 // One exception on top of the standing schedule. Doc id = `${workshopId}_${date}_${slotId}`

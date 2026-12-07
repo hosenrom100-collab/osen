@@ -32,7 +32,8 @@ import { moveSession } from "@/lib/workshops/moveSession";
 import { ActivityTypesDialog } from "@/components/workshops/ActivityTypesDialog";
 import { CopyScheduleDialog } from "@/components/workshops/CopyScheduleDialog";
 import { EventPrefill, NewEventDialog } from "@/components/workshops/NewEventDialog";
-import { rangeDates, toISO, weekDates, weekStartOf, shortDate, dayOf } from "@/lib/workshops/dates";
+import { monthGridDates, rangeDates, toISO, weekDates, weekStartOf, shortDate, dayOf } from "@/lib/workshops/dates";
+import { MonthGrid } from "@/components/workshops/MonthGrid";
 import { Closure, DAY_FULL, DAY_SHORT, Program, Session, STAFF_ROLES, canMarkSessionAttendance } from "@/lib/workshops/types";
 import { instructorsLine, isBreakfast, withDuties } from "@/lib/workshops/duties";
 import { DutyDialog } from "@/components/workshops/DutyDialog";
@@ -55,10 +56,10 @@ const homePref = (): { programId?: string; groupId?: string } => {
 const save = (key: string, value: unknown) => { try { localStorage.setItem(`schedule.${key}`, JSON.stringify(value)); } catch { /* ignore */ } };
 
 type Mode = "program" | "staff" | "space";
-type View = "week" | "day";
+type View = "week" | "day" | "month";
 const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "לפי איש צוות"], ["space", "לפי מרחב"]];
 const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["workshop", "סדנה"]];
-const VIEWS: [View, string][] = [["week", "שבוע"], ["day", "יום"]];
+const VIEWS: [View, string][] = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
 const ZOOMS: [number, string][] = [[44, "צפוף"], [60, "רגיל"], [84, "מרווח"]];
 
 export default function SchedulePage() {
@@ -67,7 +68,14 @@ export default function SchedulePage() {
   // ?date=YYYY-MM-DD (a link from a workshop's session list) opens on that day.
   const urlDate = (() => { try { const d = new URLSearchParams(window.location.search).get("date"); return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null; } catch { return null; } })();
   const [weekStart, setWeekStart] = useState(() => weekStartOf(urlDate ? parseISO(urlDate) : new Date()));
-  const dates = useMemo(() => weekDates(weekStart), [weekStart]);
+  const [pickedDay, setSelectedDay] = useState(() => urlDate || today);
+  const [view, setView] = useState<View>(() => {
+    let v: string | null = null; try { v = new URLSearchParams(window.location.search).get("view"); } catch { /* server render */ }
+    return v === "day" || v === "month" ? v : readSaved<View>("view", "week");
+  });
+  const monthKey = pickedDay.slice(0, 7);
+  // The range on screen: a week (also behind the day view), or whole weeks covering a month.
+  const dates = useMemo(() => (view === "month" ? monthGridDates(`${monthKey}-01`) : weekDates(weekStart)), [view, monthKey, weekStart]);
   const { refs, types, workshops, changes, closures, absences, patients, duties, loading, reload: load } = useScheduleData(dates);
   const [mode, setMode] = useState<Mode>(() => readSaved<Mode>("mode", "program"));
   const [onlyMine, setOnlyMine] = useState(false);
@@ -85,7 +93,6 @@ export default function SchedulePage() {
     const saved = readSaved<string[] | null>("groups", null); if (saved) return saved.slice(0, 1);
     const g = homePref().groupId; return g ? [g] : [];
   });
-  const [view, setView] = useState<View>(() => (fromUrl("view") === "day" ? "day" : readSaved<View>("view", "week")));
   const [colorBy, setColorBy] = useState<ColorBy>(() => readSaved<ColorBy>("colorBy", "type"));
   const [focus, setFocus] = useState<string | null>(null);
   const [showTypes, setShowTypes] = useState(false);
@@ -132,11 +139,10 @@ export default function SchedulePage() {
       const q = new URLSearchParams();
       if (programSel.length) q.set("program", programSel.join(","));
       if (groupSel[0]) q.set("group", groupSel[0]);
-      if (view === "day") q.set("view", "day");
+      if (view !== "week") q.set("view", view);
       window.history.replaceState(null, "", q.size ? `?${q}` : window.location.pathname);
     } catch { /* ignore */ }
   }, [mode, programSel, groupSel, view, colorBy]);
-  const [pickedDay, setSelectedDay] = useState(() => urlDate || today);
   const [editing, setEditing] = useState<{ session: Session | null; extra?: { date: string; programId?: string } } | null>(null);
   // Attendance of one session, and who of each session of the week is marked away.
   const [attending, setAttending] = useState<Session | null>(null);
@@ -314,6 +320,7 @@ export default function SchedulePage() {
   };
   const jumpTo = (d: Date) => { setSelectedDay(toISO(d)); setWeekStart(weekStartOf(d)); };
   const step = (dir: 1 | -1) => {
+    if (view === "month") { const f = new Date(`${monthKey}-01T12:00:00`); return jumpTo(new Date(f.getFullYear(), f.getMonth() + dir, 1, 12)); }
     if (!isMobile) return view === "day" ? moveDay(dir) : setWeekStart(addDays(weekStart, 7 * dir));
     const cur = new Date(`${selectedDay}T12:00:00`);
     if (view === "day") return jumpTo(nextActive(cur, dir));
@@ -323,7 +330,7 @@ export default function SchedulePage() {
     const fwd = nextActive(target, 1);
     jumpTo(weekStartOf(fwd).getTime() === weekStartOf(target).getTime() ? fwd : nextActive(target, -1));
   };
-  const atCurrent = view === "day" ? selectedDay === today : dates.includes(today);
+  const atCurrent = view === "day" ? selectedDay === today : view === "month" ? monthKey === today.slice(0, 7) : dates.includes(today);
   const goToday = () => {
     const t = new Date();
     jumpTo(!isMobile || navDays.includes(t.getDay()) ? t : nextActive(t, 1));
@@ -358,6 +365,7 @@ export default function SchedulePage() {
       else if (k === "t") goTodayRef.current();
       else if (k === "d") setView("day");
       else if (k === "w") setView("week");
+      else if (k === "m") setView("month");
       else if (k === "n" && isManager) { e.preventDefault(); setCreating({ date: view === "day" ? selectedDay : dates.includes(today) ? today : dates[0], programId: onlyProgramRef.current }); }
       else if (k === "/") { e.preventDefault(); setSearching(true); }
       else if (e.key === "?") setShowHelp(true);
@@ -367,7 +375,7 @@ export default function SchedulePage() {
 
   if (loading || !refs) return <PageSkeleton />;
 
-  const rangeLabel = `${format(weekStart, "d.M")} – ${format(addDays(weekStart, 6), "d.M.yyyy")}`; // print title only
+  const rangeLabel = view === "month" ? format(parseISO(`${monthKey}-01`), "LLLL yyyy", { locale: he }) : `${format(weekStart, "d.M")} – ${format(addDays(weekStart, 6), "d.M.yyyy")}`; // print title only
   const programOf = (id: string) => refs.programs.find(p => p.id === id);
   const workshopById = new Map(workshops.map(w => [w.id, w]));
   const laneHints = Object.fromEntries(workshops.filter(w => w.laneHint !== undefined).map(w => [w.id, w.laneHint!]));
@@ -541,12 +549,12 @@ export default function SchedulePage() {
               <span className="relative">
                 <button onClick={() => setJumpOpen(o => !o)} aria-label="קפיצה לתאריך" aria-expanded={jumpOpen}
                   className="flex items-center gap-1 text-base font-bold tabular-nums min-w-[9rem] justify-center h-8 rounded-lg hover:bg-[var(--foreground)]/5">
-                  {view === "day" ? <span>{dayLabel}</span> : <><span>{format(weekStart, "d.M")}</span><span className="text-[var(--foreground)]/40">–</span><span>{format(addDays(weekStart, 6), "d.M")}</span></>}
+                  {view === "month" ? <span>{format(parseISO(`${monthKey}-01`), "LLLL yyyy", { locale: he })}</span> : view === "day" ? <span>{dayLabel}</span> : <><span>{format(weekStart, "d.M")}</span><span className="text-[var(--foreground)]/40">–</span><span>{format(addDays(weekStart, 6), "d.M")}</span></>}
                 </button>
                 {jumpOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setJumpOpen(false)} />
-                    <div className="absolute top-full mt-1 start-1/2 -translate-x-1/2 z-50"><MiniCalendar value={selectedDay} range={view === "day" ? "day" : "week"} onPick={iso => { jumpTo(parseISO(iso)); setJumpOpen(false); }} /></div>
+                    <div className="absolute top-full mt-1 start-1/2 -translate-x-1/2 z-50"><MiniCalendar value={selectedDay} range={view === "week" ? "week" : "day"} onPick={iso => { jumpTo(parseISO(iso)); setJumpOpen(false); }} /></div>
                   </>
                 )}
               </span>
@@ -600,7 +608,7 @@ export default function SchedulePage() {
                       <li key={k} className="md:hidden"><button aria-pressed={mode === k} className={`w-full text-right px-3 py-1.5 hover:bg-[var(--foreground)]/5 ${mode === k ? "font-bold text-[var(--accent)]" : ""}`} onClick={() => { setMode(k); setMenuOpen(false); }}>{l}</button></li>
                     ))}
                     <li className="border-t border-[var(--border)] my-1" />
-                    <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href={dayUrl}>עמוד יומי לשיתוף</Link></li>
+                    <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href={dayUrl}>שיתוף לו״ז היום (תמונה / וואטסאפ)</Link></li>
                     <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); window.print(); }}>הדפסה</button></li>
                     {isManager && <>
                       <li className="border-t border-[var(--border)] my-1" />
@@ -635,7 +643,7 @@ export default function SchedulePage() {
 
         {weekChanges.length > 0 && (
           <div className="no-print px-3 md:px-4 pt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-            <button onClick={() => setShowChanges(true)} className="px-2.5 py-0.5 rounded-full bg-[var(--cal-ink)]/[0.06] font-semibold">שינויים השבוע ({weekChanges.length})</button>
+            <button onClick={() => setShowChanges(true)} className="px-2.5 py-0.5 rounded-full bg-[var(--cal-ink)]/[0.06] font-semibold">{view === "month" ? "שינויים החודש" : "שינויים השבוע"} ({weekChanges.length})</button>
             {isManager && unpublished.length > 0 && (
               <>
                 <span className="text-[var(--foreground)]/60 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-amber-500" />{unpublished.length} טרם פורסמו לצוות</span>
@@ -645,9 +653,15 @@ export default function SchedulePage() {
           </div>
         )}
 
-        <p className="hidden print:block px-2 py-2 font-bold">יומן שבועי — <bdi dir="ltr">{rangeLabel}</bdi></p>
+        <p className="hidden print:block px-2 py-2 font-bold">{view === "month" ? "יומן חודשי" : "יומן שבועי"} — <bdi dir="ltr">{rangeLabel}</bdi></p>
 
-        {rows.length === 0 ? (
+        {view === "month" ? (
+          <div className="md:px-4 md:pt-3 md:pb-6">
+            <MonthGrid dates={dates} month={monthKey} today={today} sessions={sessions} hueOf={common.hueOf} dim={common.dim}
+              onOpen={common.onOpen} onDay={d => { jumpTo(parseISO(d)); setView("day"); }}
+              closedOf={d => closedFor(onlyProgram ?? null, d)} />
+          </div>
+        ) : rows.length === 0 ? (
           <p className="text-sm text-[var(--foreground)]/50 py-20 text-center px-4">
             {mode === "program"
               ? <>אין תוכניות פעילות. {isManager && <Link href="/admin/programs" className="underline">הגדר תוכנית</Link>}</>
@@ -750,7 +764,7 @@ export default function SchedulePage() {
         {showHelp && (
           <Dialog title="קיצורי מקלדת" onClose={() => setShowHelp(false)}>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-              {([["→ / ←", "הקודם / הבא"], ["T", "היום"], ["D / W", "תצוגת יום / שבוע"], ["/", "חיפוש"], ["N", "אירוע חדש"], ["Ctrl+C / Ctrl+V", "העתקת מפגש (מעל כרטיס) והדבקה"], ["Ctrl + גרירה", "העתקה בגרירה"], ["Esc", "סגירה"], ["?", "חלון זה"]] as const).map(([k, v]) => (
+              {([["→ / ←", "הקודם / הבא"], ["T", "היום"], ["D / W / M", "תצוגת יום / שבוע / חודש"], ["גרירה על שטח ריק", "אירוע חדש בטווח שנבחר"], ["/", "חיפוש"], ["N", "אירוע חדש"], ["Ctrl+C / Ctrl+V", "העתקת מפגש (מעל כרטיס) והדבקה"], ["Ctrl + גרירה", "העתקה בגרירה"], ["Esc", "סגירה"], ["?", "חלון זה"]] as const).map(([k, v]) => (
                 <div key={k} className="contents"><dt><kbd dir="ltr" className="px-1.5 py-0.5 rounded bg-[var(--btn-soft)] text-xs font-semibold">{k}</kbd></dt><dd>{v}</dd></div>
               ))}
             </dl>

@@ -21,14 +21,15 @@ const REPEATS: [number, string][] = [[0, "לא חוזר"], [1, "כל שבוע"],
 export interface EventPrefill { name: string; kind: string; groupIds: string[]; start: string; end: string; locationId?: string; staffIds: string[] }
 
 export function NewEventDialog({ refs, types, initial, existing = [], busyFor, roomBusy, userId, onClose, onSaved, onExisting }: {
-  refs: Refs; types: ActivityType[]; initial: { date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill }; existing?: Session[];
+  refs: Refs; types: ActivityType[]; existing?: Session[];
+  initial: { date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill; recurring?: boolean }; // recurring: start as a weekly series (the workshops screen)
   busyFor?: (staffId: string, date: string, start: string, end: string) => string | undefined; roomBusy?: (locationId: string, date: string, start: string, end: string) => string | undefined;
-  userId?: string; onClose: () => void; onSaved: () => void; onExisting: () => void;
+  userId?: string; onClose: () => void; onSaved: (id: string) => void; onExisting?: () => void;
 }) {
   const pickable = types.filter(t => !t.band && !t.archived);
   const pf = initial.prefill;
   const [name, setName] = useState(pf ? `${pf.name} (עותק)` : "");
-  const [kind, setKind] = useState(pf?.kind || pickable.find(t => t.id === "staff_meeting")?.id || pickable[0]?.id || "workshop");
+  const [kind, setKind] = useState(pf?.kind || (initial.recurring ? pickable.find(t => t.id === "workshop")?.id : pickable.find(t => t.id === "staff_meeting")?.id) || pickable[0]?.id || "workshop");
   const [programId, setProgramId] = useState(initial.programId || refs.programs[0]?.id || "");
   const [groupIds, setGroupIds] = useState<string[]>(pf?.groupIds || []);
   const [date, setDate] = useState(initial.date);
@@ -36,7 +37,7 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
   const [end, setEnd] = useState(pf?.end || initial.end || (initial.start ? addMinutes(initial.start, 60) : "10:00"));
   const [locationId, setLocationId] = useState(pf?.locationId || "");
   const [staffIds, setStaffIds] = useState<string[]>(pf?.staffIds || []);
-  const [every, setEvery] = useState(0);
+  const [every, setEvery] = useState(initial.recurring ? 1 : 0);
   const [until, setUntil] = useState(toISO(addMonths(parseISO(initial.date), 3)));
   const [noEnd, setNoEnd] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -62,22 +63,22 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
     if (!valid) return;
     setSaving(true);
     try {
-      await addDoc(collection(db, "workshops"), {
-        name: name.trim(), kind, programId, groupIds, startDate: date, endDate: every ? (noEnd ? OPEN_END : until) : date,
+      const ref = await addDoc(collection(db, "workshops"), {
+        name: name.trim(), kind, programId, groupIds, startDate: date, endDate: every ? (noEnd ? OPEN_END : until) : date, oneOff: !every,
         slots: [{ id: Math.random().toString(36).slice(2, 9), day: dayOf(date), start, end, ...(locationId ? { locationId } : {}), ...(every > 1 ? { every, anchorDate: date } : {}) }],
         staffIds, participantIds: [], notes: "", status: "active",
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: userId || null,
       });
-      onSaved();
+      onSaved(ref.id);
     } finally { setSaving(false); }
   };
 
   return (
-    <Dialog title="אירוע חדש" subtitle="ישיבת צוות, סדנה או כל פעילות אחרת, חד-פעמית או חוזרת" onClose={onClose} wide
+    <Dialog title={initial.recurring ? "פעילות חדשה" : "אירוע חדש"} subtitle="סדנה, ישיבת צוות או כל פעילות אחרת, חד-פעמית או חוזרת" onClose={onClose} wide
       footer={<>
         <button onClick={save} disabled={saving || !valid} className={btnPrimary}>{every ? (noEnd ? "צור אירוע חוזר" : `צור ${occurrences} מפגשים`) : "צור אירוע"}</button>
         <button onClick={onClose} className={btnGhost}>ביטול</button>
-        <button onClick={onExisting} className="mr-auto text-sm font-semibold text-[var(--accent-text)] underline">מפגש נוסף בסדנה קיימת</button>
+        {onExisting && <button onClick={onExisting} className="mr-auto text-sm font-semibold text-[var(--accent-text)] underline">מפגש נוסף בסדנה קיימת</button>}
       </>}>
       <div>
         <label className={labelCls}>שם האירוע</label>

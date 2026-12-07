@@ -302,7 +302,7 @@ export function SessionEditor({ session, extra, workshops, staff, locations, typ
   if (session && (!canEdit || stage === "view")) {
     const shown = participants.slice(0, 14);
     return (
-      <Dialog title={title} subtitle={subtitle} accent={accent} onClose={onClose}
+      <Dialog title={title} subtitle={subtitle} accent={accent} onClose={onClose} side
         footer={canEdit ? <>
           <button onClick={() => setStage("edit")} className={btnPrimary}>עריכה מלאה</button>
           <button onClick={onClose} className={btnGhost}>סגור</button>
@@ -353,7 +353,7 @@ export function SessionEditor({ session, extra, workshops, staff, locations, typ
   }
 
   return (
-    <Dialog title={title} subtitle={subtitle} accent={accent} onClose={onClose} wide
+    <Dialog title={title} subtitle={subtitle} accent={accent} onClose={onClose} wide side
       footer={<>
         <button onClick={() => save()} disabled={saving || !valid} className={btnPrimary}>שמור</button>
         {session ? <button onClick={() => setStage("view")} className={btnGhost}>חזרה</button> : <button onClick={onClose} className={btnGhost}>ביטול</button>}

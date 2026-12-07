@@ -9,7 +9,7 @@ import { ActivityType, DEFAULT_TYPES, loadActivityTypes } from "./activityTypes"
 import { Closure, SessionChange, Workshop } from "./types";
 import { DailyDuty } from "./duties";
 
-/** Everything the schedule views need for a set of consecutive dates (a week, or a single day). */
+/** Everything the schedule views need for a set of consecutive dates (a week, a month, or a single day). */
 export function useScheduleData(dates: string[]) {
   const [refs, setRefs] = useState<Refs | null>(null);
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
@@ -26,7 +26,10 @@ export function useScheduleData(dates: string[]) {
     const [r, wSnap, chSnap, clSnap, abs, pts, tps, dSnap] = await Promise.all([
       loadRefs(),
       getDocs(query(collection(db, "workshops"), where("endDate", ">=", first))),
-      getDocs(query(collection(db, "session_changes"), where("dates", "array-contains-any", dates))),
+      // array-contains-any takes at most 30 values: a month is read in chunks.
+      Promise.all(Array.from({ length: Math.ceil(dates.length / 30) }, (_, i) => dates.slice(i * 30, i * 30 + 30))
+        .map(chunk => getDocs(query(collection(db, "session_changes"), where("dates", "array-contains-any", chunk)))))
+        .then(snaps => ({ docs: [...new Map(snaps.flatMap(s => s.docs).map(d => [d.id, d])).values()] })),
       getDocs(query(collection(db, "closures"), where("date", ">=", first), where("date", "<=", last))),
       loadAbsences(dates).catch(() => []),
       loadPatients(),

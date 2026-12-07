@@ -43,3 +43,13 @@ export function effectiveRange(start: string, end: string, today = toISO(new Dat
 
 /** Anchor week for "every N weeks" when the activity has no start date: the first day it is set up from. */
 export const anchorFallback = (start: string) => (isOpenStart(start) ? toISO(new Date()) : start);
+
+/** The days a month grid shows: whole weeks (Sunday first) from the week of the 1st to the week of the last day. */
+export const monthGridDates = (anyDay: string): string[] => {
+  const first = `${anyDay.slice(0, 7)}-01`;
+  const d = new Date(`${first}T12:00:00`);
+  const last = toISO(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12));
+  const from = toISO(weekStartOf(d));
+  const to = toISO(addDays(weekStartOf(new Date(`${last}T12:00:00`)), 6));
+  return rangeDates(from, to);
+};

@@ -30,3 +30,11 @@ test("external facilitators are recognised by their id", () => {
   assert.deepEqual(p.roles, ["external"]);
   assert.equal(p.archived, true);
 });
+
+test("a month grid is whole weeks from the week of the 1st to the week of the last day", async () => {
+  const { monthGridDates } = await import("../src/lib/workshops/dates");
+  const d = monthGridDates("2026-12-17");
+  assert.equal(d[0], "2026-11-29");          // Sunday before Tue 1.12
+  assert.equal(d[d.length - 1], "2027-01-02"); // Saturday after Thu 31.12
+  assert.equal(d.length % 7, 0);
+});
