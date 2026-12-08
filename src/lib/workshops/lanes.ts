@@ -32,9 +32,10 @@ export interface Packed { col: number; cols: number; span: number }
  * cluster share its column count, and an event stretches over the columns to its side that stay free for its
  * whole time. Events that overlap nothing take the full width.
  */
-export function packDay(list: Session[]): Map<string, Packed> {
+export function packDay(list: Session[], rank: (s: Session) => number = () => 0): Map<string, Packed> {
   const out = new Map<string, Packed>();
-  const sorted = [...list].sort((a, b) => mins(a.start) - mins(b.start) || mins(b.end) - mins(a.end) || a.id.localeCompare(b.id));
+  // Same start: lower rank first (e.g. a group's place), so a group keeps its side from hour to hour; then longer first.
+  const sorted = [...list].sort((a, b) => mins(a.start) - mins(b.start) || rank(a) - rank(b) || mins(b.end) - mins(a.end) || a.id.localeCompare(b.id));
   const flush = (cluster: { s: Session; col: number }[], columns: Session[][]) => {
     const n = columns.length;
     for (const { s, col } of cluster) {

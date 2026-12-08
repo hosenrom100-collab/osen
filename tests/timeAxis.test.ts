@@ -65,3 +65,12 @@ test("colour by group: a group's own hue, shared sessions take the program's", a
   assert.equal(sessionHue(s(["a", "b"]), "group", [], programs, groups), 100);
   assert.notEqual(sessionHue(s(["b"]), "group", [], programs, groups), 100); // a shade of the program's hue, not the same
 });
+
+test("packDay: with a rank, sessions starting together keep a stable order (a group keeps its side)", async () => {
+  const { packDay } = await import("../src/lib/workshops/lanes");
+  const ev = (id: string, start: string, end: string, g: string) => ({ id, start, end, groupIds: [g] }) as unknown as Session;
+  const rank = (x: Session) => (x.groupIds[0] === "a" ? 0 : 1);
+  const m = packDay([ev("b1", "12:00", "13:30", "b"), ev("a1", "12:00", "13:15", "a")], rank);
+  assert.equal(m.get("a1")!.col, 0); // shorter, but group a comes first
+  assert.equal(m.get("b1")!.col, 1);
+});

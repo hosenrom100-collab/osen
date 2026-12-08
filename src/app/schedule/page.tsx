@@ -474,7 +474,7 @@ export default function SchedulePage() {
         return {
           id: date, date, today: date === today, sessions: sessions.filter(s => s.date === date),
           header: <span className="flex flex-col items-center leading-none" aria-label={`יום ${DAY_FULL[dayOf(date)]} ${shortDate(date)}`}><span className="text-xs font-medium text-[var(--cal-muted)]">{DAY_FULL[dayOf(date)]}</span><span className={`mt-1 inline-flex items-center justify-center min-w-8 h-8 px-1 rounded-full text-xl font-bold tabular-nums ${date === today ? "bg-[var(--accent)] text-white" : ""}`}>{format(new Date(`${date}T12:00:00`), "d")}</span><span className="mt-0.5 text-[11px] text-[var(--cal-faint)] tabular-nums">{format(new Date(`${date}T12:00:00`), "MMM", { locale: he })}</span></span>,
-          sub, onAdd: addFor(date, onlyProgram),
+          sub, onAdd: addFor(date, onlyProgram), onHeader: () => { jumpTo(parseISO(date)); setView("day"); },
         };
       })
     : rows.map(row => ({

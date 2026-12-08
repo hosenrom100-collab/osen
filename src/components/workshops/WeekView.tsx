@@ -68,7 +68,7 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
   const oneOff = s.kind === "extra" || s.kind === "moved-in";
   const showRoom = !!f.room && !f.dead && mode !== "space";
   const tag = c.programTag?.(s);
-  const meta = [tag, f.staff ? (f.staffOnly ? `נוכחים: ${f.staff}` : f.staff) : "", f.grp].filter(Boolean).join(" · ");
+  const meta = [tag, f.staff ? (f.staffOnly ? `נוכחים: ${f.staff}` : f.staff) : "", f.joint ? "משותף" : f.grp].filter(Boolean).join(" · ");
   const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [peek, setPeek] = useState<DOMRect | null>(null);
   const enter = (e: React.MouseEvent<HTMLElement>) => {
@@ -131,7 +131,7 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
           </span>
         ) : <>
         <span className="flex items-start gap-1">
-          <span className={`flex-1 min-w-0 text-[13px] font-semibold leading-tight line-clamp-2 ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
+          <span className={`flex-1 min-w-0 text-[12px] @[6.5rem]:text-[13px] font-semibold leading-tight break-words line-clamp-3 @[8rem]:line-clamp-2 ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
           {f.warn && !f.dead && <span className="mt-1 w-2 h-2 shrink-0 rounded-full bg-[var(--cal-now)]" title={f.warn.join(", ")} />}
           {f.soft && !f.warn && <span className="mt-1 w-2 h-2 shrink-0 rounded-full bg-[#e08a00]" title={f.soft.join(", ")} />}
           {s.change && !s.change.published && <span className="mt-1 w-1.5 h-1.5 shrink-0 rounded-full bg-amber-500" title="שינוי שטרם פורסם" />}
@@ -139,12 +139,12 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
         <span className="block mt-0.5 truncate text-[11.5px] leading-tight opacity-80">
           {s.kind === "cancelled" ? <span className="font-bold text-[#b42318]">בוטל · </span> : null}
           <bdi dir="ltr" className="tabular-nums">{s.start}<span className="hidden @[6.5rem]:inline">–{s.end}</span></bdi>
-          {showRoom && <span> · {f.room}</span>}
+          {showRoom && <span className="hidden @[8rem]:inline"> · {f.room}</span>}
         </span>
-        {meta && !f.dead && <span className="hidden [@container(min-height:60px)]:block mt-0.5 truncate text-[11.5px] leading-tight opacity-70">{meta}</span>}
+        {meta && !f.dead && <span className="hidden [@container(min-height:60px)_and_(min-width:7rem)]:block mt-0.5 truncate text-[11.5px] leading-tight opacity-70">{meta}</span>}
         {s.note && !f.dead && <span className="hidden [@container(min-height:76px)]:block mt-0.5 truncate text-[11.5px] leading-tight italic opacity-70">{s.note}</span>}
         {tags && (
-          <span className="hidden [@container(min-height:92px)]:flex mt-1 flex-wrap items-center gap-1 text-[10.5px] font-semibold">
+          <span className="hidden [@container(min-height:92px)_and_(min-width:9rem)]:flex mt-1 whitespace-nowrap flex-wrap items-center gap-1 text-[10.5px] font-semibold">
             {f.special && <span className="px-1.5 rounded bg-white/70">{f.special}</span>}
             {oneOff && <span className="px-1.5 rounded bg-[#fff0c2] text-[#6b4700]">{s.kind === "extra" ? "חד-פעמי" : "הוזז"}</span>}
             {f.count ? <span className="px-1.5 rounded bg-white/70 tabular-nums">{f.count} {f.staffOnly ? "בצוות" : "משתתפים"}{f.absent ? ` · ${f.absent} חסרים` : ""}</span> : null}
@@ -192,7 +192,7 @@ function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boo
   return (
     <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
       className={`flex flex-col ${tight ? "justify-center leading-tight py-0" : "justify-start"} w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 bg-[#f3f1ed] text-[var(--cal-muted)] text-xs md:text-[11px] ${c.dim(s) ? "opacity-30" : ""}`}>
-      <span className="flex items-center gap-1.5 min-w-0"><span className="truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span>
+      <span className={`flex ${tight ? "" : "flex-wrap"} items-center gap-x-1.5 min-w-0`}><span className="max-w-full truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span>
       {!tight && (g || room) && <span className="block truncate">{[g, room].filter(Boolean).join(" · ")}</span>}
       {!tight && s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
     </button>
@@ -224,6 +224,7 @@ export interface Column {
   hue?: number;                       // the colour of the frame this column is (a program or group in day view): tints it and marks its header
   showGroups?: boolean;               // name the group on each card even when the column holds one group
   onAdd?: (start?: string, end?: string) => void; // the clicked time (or the dragged range), rounded to 15 minutes
+  onHeader?: () => void;              // clicking the header (week view: opens that day)
 }
 
 export interface DragApi {
@@ -281,7 +282,12 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
   const rowPx = PX_PER_MIN * LINEAR_STEP;
   const HDR = 1;
   // Google layout: each column is one track; quiet bands (breaks, meals) lie behind, everything else is packed.
-  const packed = columns.map(col => packDay(col.sessions.filter(s => !s.band)));
+  // A band lies behind the whole column only when it is for everyone in it; a band of one group (its own lunch time)
+  // is packed beside the other group's activities, so it does not look as if it were for all.
+  const colGroups = columns.map(col => [...new Set(col.sessions.flatMap(s => s.groupIds))].sort());
+  const whole = (s: Session, k: number) => s.band && (s.groupIds.length === 0 || colGroups[k].every(g => s.groupIds.includes(g)));
+  const rankOf = (k: number) => (s: Session) => (s.groupIds.length === 1 ? colGroups[k].indexOf(s.groupIds[0]) : -1);
+  const packed = columns.map((col, k) => packDay(col.sessions.filter(s => !whole(s, k)), rankOf(k)));
   // Name the group on cards when one column holds sessions of several groups (they no longer get lanes of their own).
   const mixed = columns.map(col => col.showGroups || new Set(col.sessions.filter(s => !s.band && s.groupIds.length === 1).map(s => s.groupIds[0])).size > 1);
 
@@ -448,7 +454,7 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
               {/* Header: neutral, as in Google Calendar; a frame (program / group) is marked by a thin line in its colour. */}
               <div data-col={k} className="sticky top-[3.25rem] z-20 bg-[var(--cal-surface)] px-2 pt-2 pb-2 text-center text-[var(--cal-ink)] border-b border-[var(--cal-frame)]"
                 style={{ gridRow: 1, gridColumn: c1, ...(col.hue !== undefined ? { boxShadow: `inset 0 3px 0 hsl(${col.hue} 45% 56%)` } : {}) }}>
-                {col.header}
+                {col.onHeader ? <button onClick={col.onHeader} title="פתיחת היום" className="rounded-lg px-2 -mx-2 hover:bg-[var(--cal-ink)]/[0.05] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">{col.header}</button> : col.header}
                 {hasSub && <div className="mt-1 min-h-[1.25rem]">{col.sub && <span className="inline-block max-w-full truncate px-2 rounded-full text-[11px] font-medium bg-[var(--cal-ink)]/[0.05] text-[var(--cal-muted)]">{col.sub}</span>}</div>}
               </div>
 
@@ -460,12 +466,12 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
                     className="absolute inset-0 cursor-cell hover:bg-[var(--cal-ink)]/[0.02] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" />
                 )}
                 {/* Breaks and meals: a quiet band behind the cards, the full width of the day. */}
-                {col.sessions.filter(s => s.band).map(s => (
+                {col.sessions.filter(s => whole(s, k)).map(s => (
                   <div key={s.id} className="absolute inset-x-0.5 z-[1] [container-type:size]" style={{ top: top(s.start), height: height(s) }}>
                     <SessionCard s={s} mode={mode} c={c} groups={mixed[k]} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
                   </div>
                 ))}
-                {col.sessions.filter(s => !s.band).map(s => {
+                {col.sessions.filter(s => !whole(s, k)).map(s => {
                   const p = pk.get(s.id) ?? { col: 0, cols: 1, span: 1 };
                   const w = (p.span / p.cols) * 100, start = (p.col / p.cols) * 100;
                   return (
