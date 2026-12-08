@@ -3,13 +3,18 @@ import { toMin as mins } from "./dates";
 
 /**
  * Google-calendar style rows: one row every 5 minutes, so height is proportional to time and an hour is
- * the same height everywhere. The day runs at least 08:00–17:00 (so an empty week still shows a grid to click on)
- * and widens to whole hours around what is on screen.
+ * the same height everywhere. An empty week shows 08:00–17:00 (a grid to click on); otherwise the day runs from 08:00
+ * (or earlier) to half an hour past the last activity, in whole hours.
  */
 export const LINEAR_STEP = 5;
 export function linearRows(all: Session[], from = 8 * 60, to = 17 * 60) {
   let lo = from, hi = to;
-  all.forEach(s => { lo = Math.min(lo, Math.floor(mins(s.start) / 60) * 60); hi = Math.max(hi, Math.ceil(mins(s.end) / 60) * 60); });
+  if (all.length) {
+    // Show the day that is there: from 08:00 (or earlier) to half an hour after the last activity, rounded to the hour,
+    // but at least 6 hours, so short days do not leave the bottom of the screen empty.
+    lo = Math.min(from, ...all.map(s => Math.floor(mins(s.start) / 60) * 60));
+    hi = Math.max(lo + 6 * 60, ...all.map(s => Math.ceil((mins(s.end) + 30) / 60) * 60));
+  }
   hi = Math.min(hi, 24 * 60);
   const times: number[] = [];
   for (let t = lo; t <= hi; t += LINEAR_STEP) times.push(t);

@@ -122,7 +122,7 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
       <button onClick={() => { leave(); c.onOpen(s); }} onMouseEnter={enter} onMouseLeave={leave} onPointerDown={leave}
         aria-label={[`${s.start}–${s.end}`, s.workshopName, f.room && `מרחב ${f.room}`, f.staff, f.grp, f.count ? `${f.count} משתתפים${f.absent ? `, ${f.absent} חסרים` : ""}` : "", f.note, f.warn?.join(", ")].filter(Boolean).join(", ")}
         style={f.dead ? undefined : { backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar, borderInlineStartStyle: oneOff ? "dashed" : "solid" }}
-        className={`block w-full h-full overflow-hidden text-start rounded-[6px] ring-1 ring-white ${tight ? "px-1.5 py-0 flex items-center" : "px-2 py-1"} border-s-4 transition-[filter,opacity] hover:brightness-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-line-day)] bg-white/70 text-[var(--cal-faint)]" : ""}`}>
+        className={`block w-full h-full overflow-hidden text-start rounded-[6px] ring-1 ring-white ${tight ? "px-1.5 py-0 flex items-center" : "px-2 py-1 flex flex-col justify-start"} border-s-4 transition-[filter,opacity] hover:brightness-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-line-day)] bg-white/70 text-[var(--cal-faint)]" : ""}`}>
         {tight ? (
           <span className="flex items-center gap-1.5 min-w-0 w-full text-[12px] leading-none">
             <span className={`truncate font-semibold ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
@@ -191,7 +191,7 @@ function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boo
   const room = c.roomOf(s.locationId);
   return (
     <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
-      className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight py-0" : ""} bg-[#f3f1ed] text-[var(--cal-muted)] text-xs md:text-[11px] ${c.dim(s) ? "opacity-30" : ""}`}>
+      className={`flex flex-col ${tight ? "justify-center leading-tight py-0" : "justify-start"} w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 bg-[#f3f1ed] text-[var(--cal-muted)] text-xs md:text-[11px] ${c.dim(s) ? "opacity-30" : ""}`}>
       <span className="flex items-center gap-1.5 min-w-0"><span className="truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span>
       {!tight && (g || room) && <span className="block truncate">{[g, room].filter(Boolean).join(" · ")}</span>}
       {!tight && s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
@@ -250,7 +250,7 @@ interface DragState {
  */
 export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx = 60, ...c }: Common & {
   columns: Column[]; mode: Mode; groupName: (id: string) => string; laneMin: number; corner?: string; drag?: DragApi;
-  hourPx?: number;                    // height of one hour (zoom)
+  hourPx?: number;                    // height of one hour (zoom); 0 = fit the day to the screen height
 }) {
   const now = useNowMinutes();
   const gridRef = useRef<HTMLDivElement>(null);
@@ -260,8 +260,25 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
   const all = columns.flatMap(col => col.sessions);
   const { times } = linearRows(all);
   const t0 = times[0];
-  const PX_PER_MIN = hourPx / 60;
-  const rowPx = (hourPx * LINEAR_STEP) / 60;
+  // Fit: the day fills the height of the window below the grid's top (as when the whole day fits on screen in Google
+  // Calendar), never so tight that a 15-minute break cannot hold a line, never sprawling.
+  const [fitPx, setFitPx] = useState(72);
+  const hours = (times[times.length - 1] - t0) / 60;
+  useEffect(() => {
+    if (hourPx) return;
+    const measure = () => {
+      const g = gridRef.current;
+      if (!g) return;
+      const top = g.getBoundingClientRect().top + window.scrollY;
+      const head = g.querySelector<HTMLElement>("[data-col]")?.offsetHeight ?? 60;
+      setFitPx(Math.round(Math.min(150, Math.max(72, (window.innerHeight - top - head - 24) / hours))));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [hourPx, hours]);
+  const PX_PER_MIN = (hourPx || fitPx) / 60;
+  const rowPx = PX_PER_MIN * LINEAR_STEP;
   const HDR = 1;
   // Google layout: each column is one track; quiet bands (breaks, meals) lie behind, everything else is packed.
   const packed = columns.map(col => packDay(col.sessions.filter(s => !s.band)));
@@ -383,7 +400,8 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
   }, [dragging]);
 
   const top = (t: string) => (toMin(t) - t0) * PX_PER_MIN;
-  const height = (s: { start: string; end: string }) => Math.max((toMin(s.end) - toMin(s.start)) * PX_PER_MIN, rowPx * 3);
+  const MIN_PX = 20; // a short item still holds one readable line; it may overlap the next item a little (as in Google Calendar)
+  const height = (s: { start: string; end: string }) => Math.max((toMin(s.end) - toMin(s.start)) * PX_PER_MIN - 1, MIN_PX);
   const hasSub = columns.some(col => col.sub);
   const nowTop = now !== null && now >= t0 && now <= times[times.length - 1] ? (now - t0) * PX_PER_MIN : null;
   const GAP = 2; // px between side-by-side cards

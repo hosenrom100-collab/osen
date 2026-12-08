@@ -6,7 +6,7 @@ import type { Session } from "../src/lib/workshops/types";
 
 const s = (start: string, end: string) => ({ start, end } as Session);
 
-test("the time axis is linear: every 5 minutes, at least 08:00–17:00", () => {
+test("the time axis is linear: every 5 minutes; an empty week shows 08:00–17:00", () => {
   const { times, rowOf } = linearRows([]);
   assert.equal(times[0], 8 * 60);
   assert.equal(times[times.length - 1], 17 * 60);
@@ -20,6 +20,11 @@ test("the axis widens to whole hours around early and late sessions", () => {
   assert.equal(times[times.length - 1], 20 * 60);
   assert.equal(rowOf("07:20"), 4);
   assert.equal(rowOf("23:00"), times.length - 1); // clamped
+});
+
+test("a short day ends half an hour after its last activity, and spans at least 6 hours", () => {
+  assert.equal(linearRows([s("08:15", "14:15")]).times.at(-1), 15 * 60);
+  assert.equal(linearRows([s("09:00", "10:00")]).times.at(-1), 14 * 60);
 });
 
 test("external facilitators are recognised by their id", () => {

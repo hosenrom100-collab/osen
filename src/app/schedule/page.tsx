@@ -59,7 +59,7 @@ type View = "week" | "day" | "month";
 const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "לפי איש צוות"], ["space", "לפי מרחב"]];
 const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["group", "קבוצה"], ["workshop", "סדנה"]];
 const VIEWS: [View, string][] = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
-const ZOOMS: [number, string][] = [[44, "צפוף"], [60, "רגיל"], [84, "מרווח"]];
+const ZOOMS: [number, string][] = [[0, "לגובה המסך"], [60, "צפוף"], [96, "מרווח"]];
 
 export default function SchedulePage() {
   const { user, isManager, role, roles } = useAuth();
@@ -97,8 +97,9 @@ export default function SchedulePage() {
   const [showTypes, setShowTypes] = useState(false);
   const [creating, setCreating] = useState<{ date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill } | null>(null);
   // Zoom: the height of an hour on the desktop grid (remembered in this browser).
-  const [hourPx, setHourPx] = useState<number>(() => readSaved<number>("hourPx", 60));
-  useEffect(() => save("hourPx", hourPx), [hourPx]);
+  // 0 = fit the day to the screen height (the default). A new key, so everyone starts from the fitted view.
+  const [hourPx, setHourPx] = useState<number>(() => readSaved<number>("hourFit", 0));
+  useEffect(() => save("hourFit", hourPx), [hourPx]);
   // Cancelled sessions are hidden by default (as declined events are in Google Calendar), so live ones get the room.
   const [showCancelled, setShowCancelled] = useState<boolean>(() => readSaved<boolean>("showCancelled", false));
   useEffect(() => save("showCancelled", showCancelled), [showCancelled]);
