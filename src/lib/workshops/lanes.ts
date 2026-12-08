@@ -62,3 +62,53 @@ export function packDay(list: Session[], rank: (s: Session) => number = () => 0)
   if (cluster.length) flush(cluster, columns);
   return out;
 }
+
+/** Where a card sits across its day: `left` and `width` are fractions of the day's width, from its inline start. */
+export interface Placement { s: Session; key: string; left: number; width: number }
+
+/**
+ * The layout of one day column. `back`: breaks and meals for everyone, drawn as a quiet band behind the cards.
+ * With `lanes` (the groups of a program, in order), each group gets its own equal share of the day, as in the day
+ * view, and is packed there Google-style. Something shared by every group spans the whole day, unless it runs at
+ * the same time as a single group's activity: then it is shown in each of its groups' lanes. Without lanes the day
+ * is one track, and a group's sessions keep their side by `rank`. `laneCols`: the most cards side by side in each lane.
+ */
+export function layoutDay(list: Session[], lanes?: string[], weights?: number[]): { back: Session[]; cards: Placement[]; laneCols: number[] } {
+  const present = lanes && lanes.length > 1 ? lanes : [...new Set(list.flatMap(s => s.groupIds))].sort();
+  const forAll = (s: Session) => s.groupIds.length === 0 || present.every(g => s.groupIds.includes(g));
+  const back = list.filter(s => s.band && forAll(s));
+  const rest = list.filter(s => !back.includes(s));
+  const rank = (s: Session) => (s.groupIds.length === 1 ? present.indexOf(s.groupIds[0]) : -1);
+  let most = 1; // the most cards side by side in the last packing
+  const place = (sub: Session[], from: number, share: number, suffix = ""): Placement[] => {
+    const m = packDay(sub, rank);
+    most = Math.max(1, ...[...m.values()].map(p => p.cols));
+    return sub.map(s => { const p = m.get(s.id)!; return { s, key: s.id + suffix, left: from + (p.col / p.cols) * share, width: (p.span / p.cols) * share }; });
+  };
+  if (!lanes || lanes.length < 2) return { back, cards: place(rest, 0, 1), laneCols: [] };
+
+  const n = lanes.length;
+  const lanesOf = (s: Session) => {
+    const own = lanes.map((g, i) => (s.groupIds.includes(g) ? i : -1)).filter(i => i >= 0);
+    return own.length ? own : lanes.map((_, i) => i);
+  };
+  const overlaps = (a: Session, b: Session) => mins(a.start) < mins(b.end) && mins(b.start) < mins(a.end);
+  // Shared by all lanes and clear of any single lane's activity: across the whole day. Otherwise: in each of its lanes.
+  const split = new Set(rest.filter(s => lanesOf(s).length < n));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const s of rest) if (!split.has(s) && [...split].some(o => overlaps(s, o))) { split.add(s); grew = true; }
+  }
+  const cards = place(rest.filter(s => !split.has(s)), 0, 1);
+  // Lane shares: by `weights` when given (a busier group gets more room), else equal.
+  const w = weights?.length === n ? weights : lanes.map(() => 1);
+  const total = w.reduce((a, b) => a + b, 0);
+  const laneCols: number[] = [];
+  let from = 0;
+  lanes.forEach((_, i) => {
+    most = 1;
+    cards.push(...place(rest.filter(s => split.has(s) && lanesOf(s).includes(i)), from, w[i] / total, `:${i}`));
+    laneCols.push(most); from += w[i] / total;
+  });
+  return { back, cards, laneCols };
+}

@@ -74,3 +74,32 @@ test("packDay: with a rank, sessions starting together keep a stable order (a gr
   assert.equal(m.get("a1")!.col, 0); // shorter, but group a comes first
   assert.equal(m.get("b1")!.col, 1);
 });
+
+test("layoutDay with group lanes: each group its own half, shared things across the day", async () => {
+  const { layoutDay } = await import("../src/lib/workshops/lanes");
+  const ev = (id: string, start: string, end: string, groupIds: string[], band = false) => ({ id, start, end, groupIds, band }) as unknown as Session;
+  const { back, cards } = layoutDay([
+    ev("meal", "10:00", "10:15", ["a", "b"], true),
+    ev("yoga", "09:00", "10:00", ["a", "b"]),          // shared, alone at its time: whole day
+    ev("a1", "10:15", "11:45", ["a"]), ev("b1", "10:15", "10:45", ["b"]), ev("b2", "10:15", "11:00", ["b"]),
+    ev("joint", "11:30", "12:00", ["a", "b"]),         // shared but meets a1: shown in both lanes
+    ev("lunchA", "13:15", "14:00", ["a"], true),       // one group's meal: in its lane, not behind the day
+  ], ["a", "b"]);
+  const at = (key: string) => cards.find(c => c.key === key)!;
+  assert.deepEqual(back.map(s => s.id), ["meal"]);
+  assert.deepEqual([at("yoga").left, at("yoga").width], [0, 1]);
+  assert.deepEqual([at("a1:0").left, at("a1:0").width], [0, 0.25]); // shares group a's half with the joint session it meets
+  assert.deepEqual([at("b2:1").left, at("b2:1").width], [0.5, 0.25]); // the longer one first
+  assert.deepEqual([at("b1:1").left, at("b1:1").width], [0.75, 0.25]);
+  assert.deepEqual([at("joint:0").left, at("joint:1").left], [0.25, 0.5]);
+  assert.deepEqual([at("lunchA:0").left, at("lunchA:0").width], [0, 0.5]);
+});
+
+test("layoutDay: lane weights give a busier group more of the day", async () => {
+  const { layoutDay } = await import("../src/lib/workshops/lanes");
+  const ev = (id: string, start: string, end: string, groupIds: string[]) => ({ id, start, end, groupIds, band: false }) as unknown as Session;
+  const list = [ev("a1", "12:00", "13:00", ["a"]), ev("b1", "12:00", "13:00", ["b"]), ev("b2", "12:00", "13:00", ["b"]), ev("b3", "12:00", "13:00", ["b"])];
+  assert.deepEqual(layoutDay(list, ["a", "b"]).laneCols, [1, 3]);
+  const { cards } = layoutDay(list, ["a", "b"], [1, 3]);
+  assert.deepEqual([cards.find(c => c.key === "a1:0")!.width, cards.find(c => c.key === "b1:1")!.left], [0.25, 0.25]);
+});

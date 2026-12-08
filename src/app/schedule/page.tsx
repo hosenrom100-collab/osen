@@ -426,7 +426,7 @@ export default function SchedulePage() {
   const shownDates = new Set(view === "day" ? [selectedDay] : dates);
   const cancelledCount = showCancelled ? 0 : all.filter(s => s.kind === "cancelled" && shownDates.has(s.date) && (!programSel.length || programSel.includes(s.programId))).length;
   // Groups whose cards share the screen (their dot colours), unless the cards are already coloured by group.
-  const groupKey = colorBy === "group" || mode !== "program" || view !== "week" ? [] : [...new Set(sessions.filter(s => !s.band && s.groupIds.length === 1).map(s => s.groupIds[0]))]
+  const groupKey = colorBy === "group" || mode !== "program" || view !== "week" || (onlyProgram && !groupSel[0]) ? [] : [...new Set(sessions.filter(s => !s.band && s.groupIds.length === 1).map(s => s.groupIds[0]))]
     .map(id => ({ id, name: groupName(id), hue: groupHue(id, refs.groups, refs.programs) })).filter((g): g is { id: string; name: string; hue: number } => !!g.name && g.hue !== undefined);
   const legend = (() => {
     const seen = new Map<string, { key: string; label: string; hue: number }>();
@@ -467,6 +467,10 @@ export default function SchedulePage() {
     },
   } : undefined;
   const addFor = (date: string, programId?: string) => (isManager && mode === "program" ? (start?: string, end?: string) => setCreating({ date, programId, start, end }) : undefined);
+  // One program with several groups, all shown: in week view each day splits into a lane per group, as the day view does.
+  const weekLanes = view === "week" && mode === "program" && onlyProgram && !groupSel[0]
+    ? refs.groups.filter(g => g.programId === onlyProgram).map(g => ({ id: g.id, label: g.name, hue: groupHue(g.id, refs.groups, refs.programs) }))
+    : [];
   // The day's duty instructor: under a program's column header, and above the mobile agenda for every program on screen.
   const instructorSub = (programId: string, date: string) => instructorsLine(refs.programs.filter(p => p.id === programId), date, duties, refs.staff);
   const instructorsNote = (date: string) => instructorsLine(shownPrograms, date, duties, refs.staff);
@@ -475,7 +479,7 @@ export default function SchedulePage() {
         const date = dates[d];
         const sub = closedFor(onlyProgram || null, date) || (onlyProgram ? instructorSub(onlyProgram, date) : undefined);
         return {
-          id: date, date, today: date === today, sessions: sessions.filter(s => s.date === date),
+          id: date, date, today: date === today, sessions: sessions.filter(s => s.date === date), lanes: weekLanes.length > 1 ? weekLanes : undefined,
           header: <span className="flex flex-col items-center leading-none" aria-label={`יום ${DAY_FULL[dayOf(date)]} ${shortDate(date)}`}><span className="text-xs font-medium text-[var(--cal-muted)]">{DAY_FULL[dayOf(date)]}</span><span className={`mt-1 inline-flex items-center justify-center min-w-8 h-8 px-1 rounded-full text-xl font-bold tabular-nums ${date === today ? "bg-[var(--accent)] text-white" : ""}`}>{format(new Date(`${date}T12:00:00`), "d")}</span><span className="mt-0.5 text-[11px] text-[var(--cal-faint)] tabular-nums">{format(new Date(`${date}T12:00:00`), "MMM", { locale: he })}</span></span>,
           sub, onAdd: addFor(date, onlyProgram), onHeader: () => { jumpTo(parseISO(date)); setView("day"); },
         };
