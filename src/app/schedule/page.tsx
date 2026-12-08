@@ -57,7 +57,7 @@ const save = (key: string, value: unknown) => { try { localStorage.setItem(`sche
 type Mode = "program" | "staff" | "space";
 type View = "week" | "day" | "month";
 const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "לפי איש צוות"], ["space", "לפי מרחב"]];
-const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["workshop", "סדנה"]];
+const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["group", "קבוצה"], ["workshop", "סדנה"]];
 const VIEWS: [View, string][] = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
 const ZOOMS: [number, string][] = [[44, "צפוף"], [60, "רגיל"], [84, "מרווח"]];
 
@@ -99,6 +99,9 @@ export default function SchedulePage() {
   // Zoom: the height of an hour on the desktop grid (remembered in this browser).
   const [hourPx, setHourPx] = useState<number>(() => readSaved<number>("hourPx", 60));
   useEffect(() => save("hourPx", hourPx), [hourPx]);
+  // Cancelled sessions are hidden by default (as declined events are in Google Calendar), so live ones get the room.
+  const [showCancelled, setShowCancelled] = useState<boolean>(() => readSaved<boolean>("showCancelled", false));
+  useEffect(() => save("showCancelled", showCancelled), [showCancelled]);
   const [toast, setToast] = useState<{ text: string; undo?: () => Promise<void> } | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 8000); return () => clearTimeout(t); }, [toast]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -179,7 +182,7 @@ export default function SchedulePage() {
   const groupsOf = useCallback((ids: string[]) => ids.map(groupName).filter(Boolean).join(", "), [groupName]);
   const sessions = useMemo(() => {
     // A moved session shows only where it now is (tagged "moved from…"), not also as a ghost at its old place.
-    let list = all.filter(s => s.kind !== "moved-away");
+    let list = all.filter(s => s.kind !== "moved-away" && (showCancelled || s.kind !== "cancelled"));
     if (mode !== "program") list = list.filter(s => !s.fixedBlock);
     if (onlyMine && user) list = list.filter(s => s.fixedBlock || s.staffIds.includes(user.uid));
     if (programSel.length) list = list.filter(s => programSel.includes(s.programId));
@@ -192,7 +195,7 @@ export default function SchedulePage() {
       });
     }
     return list;
-  }, [all, mode, onlyMine, user, programSel, groupSel, refs]);
+  }, [all, mode, onlyMine, user, programSel, groupSel, refs, showCancelled]);
 
   const groupOptions = useMemo(
     () => (refs && programSel.length === 1 ? refs.groups.filter(g => programSel.includes(g.programId)).map(g => ({ id: g.id, label: g.name })) : []),
@@ -395,7 +398,7 @@ export default function SchedulePage() {
     sessions, warnings, soft, jointOf,
     groupHue: (id: string) => groupHue(id, refs.groups, refs.programs), nameOf, roomOf, groupsOf, showGroups: programSel.length !== 1,
     programTag: (s: Session) => (programSel.length !== 1 && !frames ? programShort(programOf(s.programId)) : undefined),
-    hueOf: (s: Session) => sessionHue(s, colorBy, types, refs.programs),
+    hueOf: (s: Session) => sessionHue(s, colorBy, types, refs.programs, refs.groups),
     typeLabel: (s: Session) => (s.activity !== "workshop" && !s.band ? typeById(types, s.activity).label : undefined),
     dim: (s: Session) => (focusKey !== null && legendKey(s) !== focusKey) || (needle !== "" && !matches(s)),
     peekNames: (s: Session) => (s.fixedBlock || !s.hasParticipants ? [] : firstNames(participantsOf(s, workshopById.get(s.workshopId), patients))),
@@ -416,13 +419,16 @@ export default function SchedulePage() {
   const matches = (s: Session) => [s.workshopName, s.note, ...(s.duty || []), roomOf(s.locationId), ...s.staffIds.map(nameOf), groupsOf(s.groupIds), ...(s.fixedBlock || !s.hasParticipants ? [] : firstNames(participantsOf(s, workshopById.get(s.workshopId), patients)))]
     .some(v => !!v && v.toLowerCase().includes(needle));
   const hits = needle ? sessions.filter(matches).length : 0;
-  const legendKey = (s: Session) => (colorBy === "type" ? s.activity : colorBy === "program" ? s.programId : s.workshopId);
+  const legendKey = (s: Session) => (colorBy === "type" ? s.activity : colorBy === "program" ? s.programId : colorBy === "group" ? (s.groupIds.length === 1 ? s.groupIds[0] : `p:${s.programId}`) : s.workshopId);
   const focusKey = focus;
+  // How many cancelled sessions are hidden in what is on screen (shown next to the menu option).
+  const shownDates = new Set(view === "day" ? [selectedDay] : dates);
+  const cancelledCount = showCancelled ? 0 : all.filter(s => s.kind === "cancelled" && shownDates.has(s.date) && (!programSel.length || programSel.includes(s.programId))).length;
   const legend = (() => {
     const seen = new Map<string, { key: string; label: string; hue: number }>();
     for (const s of sessions) {
       const k = legendKey(s);
-      if (!seen.has(k)) seen.set(k, { key: k, label: colorBy === "type" ? typeById(types, s.activity).label : colorBy === "program" ? programOf(s.programId)?.name || "—" : s.workshopName, hue: sessionHue(s, colorBy, types, refs.programs) });
+      if (!seen.has(k)) seen.set(k, { key: k, label: colorBy === "type" ? typeById(types, s.activity).label : colorBy === "program" ? programOf(s.programId)?.name || "—" : colorBy === "group" ? (s.groupIds.length === 1 ? groupName(s.groupIds[0]) || "—" : `${programOf(s.programId)?.name || ""} · משותף`) : s.workshopName, hue: sessionHue(s, colorBy, types, refs.programs, refs.groups) });
     }
     return [...seen.values()];
   })();
@@ -564,6 +570,10 @@ export default function SchedulePage() {
                           className={`flex-1 h-7 rounded border text-xs ${hourPx === px ? "border-[var(--accent)] font-bold text-[var(--accent)]" : "border-[var(--border)] hover:bg-[var(--foreground)]/5"}`}>{l}</button>
                       ))}
                     </li>
+                    <li><label className="flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:bg-[var(--foreground)]/5">
+                      <input type="checkbox" checked={showCancelled} onChange={e => setShowCancelled(e.target.checked)} className="accent-[var(--accent)]" />
+                      הצגת מפגשים שבוטלו{!showCancelled && cancelledCount ? <span className="ms-auto text-xs text-[var(--foreground)]/50 tabular-nums">{cancelledCount}</span> : null}
+                    </label></li>
                     <li className="border-t border-[var(--border)] my-1 md:hidden" />
                     <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50 md:hidden">קיבוץ</li>
                     {MODES.map(([k, l]) => (
@@ -645,7 +655,7 @@ export default function SchedulePage() {
             key={editing.session?.id ?? "new"}
             session={editing.session} extra={editing.extra} workshops={activeWorkshops}
             staff={refs.staff} locations={refs.locations} types={types} canEdit={isManager}
-            accent={editing.session ? sessionHue(editing.session, colorBy, types, refs.programs) : undefined}
+            accent={editing.session ? sessionHue(editing.session, colorBy, types, refs.programs, refs.groups) : undefined}
             groupNames={editing.session ? editing.session.groupIds.map(groupName).filter(Boolean) : []}
             participants={editing.session ? firstNames(participantsOf(editing.session, workshopById.get(editing.session.workshopId), patients)) : []}
             participantIds={editing.session ? participantsOf(editing.session, workshopById.get(editing.session.workshopId), patients).map(p => p.id) : []}

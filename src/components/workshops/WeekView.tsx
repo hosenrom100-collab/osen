@@ -387,6 +387,16 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
   const hasSub = columns.some(col => col.sub);
   const nowTop = now !== null && now >= t0 && now <= times[times.length - 1] ? (now - t0) * PX_PER_MIN : null;
   const GAP = 2; // px between side-by-side cards
+  // On opening (once), bring the current time into view when it is on screen but below the fold, as Google Calendar does.
+  const nowRef = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    const el = nowRef.current;
+    if (scrolled.current || !el) return;
+    scrolled.current = true;
+    const r = el.getBoundingClientRect();
+    if (r.top > window.innerHeight * 0.75 || r.top < 0) window.scrollBy({ top: r.top - window.innerHeight / 3, behavior: "smooth" });
+  });
 
   return (
     <div className="hidden md:block lg:overflow-clip overflow-x-auto rounded-[14px] border border-[var(--cal-frame)] bg-[var(--cal-surface)]">
@@ -454,7 +464,7 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
                   );
                 })}
                 {col.today && nowTop !== null && (
-                  <div className="absolute inset-x-0 z-10 pointer-events-none flex items-center" style={{ top: nowTop }}>
+                  <div ref={nowRef} className="absolute inset-x-0 z-10 pointer-events-none flex items-center" style={{ top: nowTop }}>
                     <span className="w-2 h-2 -ms-1 rounded-full bg-[var(--cal-now)]" /><span className="flex-1 border-t-[1.5px] border-[var(--cal-now)]" />
                   </div>
                 )}

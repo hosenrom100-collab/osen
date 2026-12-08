@@ -1,5 +1,5 @@
 import { Program, Session } from "./types";
-import { ActivityType, pastel, typeById } from "./activityTypes";
+import { ActivityType, pastel, typeById } from "./activityTypesCore";
 
 // One hue per program, so the colour tells you whose session it is. Stored on the program, else derived from its id.
 export const PROGRAM_HUES = [212, 152, 28, 282, 348, 184, 48, 252];
@@ -22,11 +22,14 @@ export function programShort(p: Pick<Program, "name" | "shortName"> | undefined)
   return words.length > 1 ? words.slice(0, 3).map(w => w[0]).join("") : p.name.trim().slice(0, 3);
 }
 
-export type ColorBy = "type" | "program" | "workshop";
+export type ColorBy = "type" | "program" | "group" | "workshop";
 
 /** The hue a session is drawn with, given what the viewer chose to colour by. */
-export function sessionHue(s: Session, by: ColorBy, types: ActivityType[], programs: Program[]): number {
+export function sessionHue(s: Session, by: ColorBy, types: ActivityType[], programs: Program[], groups: { id: string; programId: string; color?: number }[] = []): number {
   if (by === "type") return typeById(types, s.activity).hue;
+  // By group: a group's own colour; shared by several groups (or the whole program): the program's colour.
+  if (by === "group" && s.groupIds.length === 1) return groupHue(s.groupIds[0], groups, programs) ?? programHue(programs.find(p => p.id === s.programId), s.programId);
+  if (by === "group") return programHue(programs.find(p => p.id === s.programId), s.programId);
   if (by === "program") return programHue(programs.find(p => p.id === s.programId), s.programId);
   return hashHue(s.workshopId);
 }

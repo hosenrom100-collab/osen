@@ -50,3 +50,13 @@ test("Google layout: overlapping events share the width, back-to-back events reu
   const q = packDay([ev("x", "09:00", "12:00"), ev("y", "09:00", "10:00"), ev("z", "09:00", "10:00"), ev("w", "10:30", "11:00")]);
   assert.deepEqual(q.get("w"), { col: 1, cols: 3, span: 2 }); // stretches over the free column beside it
 });
+
+test("colour by group: a group's own hue, shared sessions take the program's", async () => {
+  const { sessionHue } = await import("../src/lib/workshops/colors");
+  const programs = [{ id: "p", name: "P", activeDays: [], color: 100, dailyBlocks: [] }] as never[];
+  const groups = [{ id: "a", programId: "p", color: 10 }, { id: "b", programId: "p" }];
+  const s = (groupIds: string[]) => ({ groupIds, programId: "p", activity: "workshop", workshopId: "w" }) as unknown as Session;
+  assert.equal(sessionHue(s(["a"]), "group", [], programs, groups), 10);
+  assert.equal(sessionHue(s(["a", "b"]), "group", [], programs, groups), 100);
+  assert.notEqual(sessionHue(s(["b"]), "group", [], programs, groups), 100); // a shade of the program's hue, not the same
+});
