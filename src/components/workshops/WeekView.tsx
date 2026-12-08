@@ -114,46 +114,40 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
     );
   }
 
+  // Desktop, Google Calendar style: name, then time · room. Who and the small tags appear only when the card is tall
+  // enough to hold them (the wrapper is a size container); everything else is in the hover peek and the details.
+  const tags = !f.dead && (f.special || oneOff || f.count);
   return (
     <>
       <button onClick={() => { leave(); c.onOpen(s); }} onMouseEnter={enter} onMouseLeave={leave} onPointerDown={leave}
         aria-label={[`${s.start}–${s.end}`, s.workshopName, f.room && `מרחב ${f.room}`, f.staff, f.grp, f.count ? `${f.count} משתתפים${f.absent ? `, ${f.absent} חסרים` : ""}` : "", f.note, f.warn?.join(", ")].filter(Boolean).join(", ")}
-        style={f.dead ? undefined : { backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar, borderInlineStartStyle: oneOff ? "dashed" : "solid", boxShadow: f.joint ? `inset 0 0 0 1px ${t.bar}, inset 0 0 0 3px ${t.fill}, inset 0 0 0 4px ${t.soft}` : undefined }}
-        className={`block w-full h-full overflow-hidden text-start rounded-md ${tight ? "px-1.5 py-0 flex items-center" : "px-2.5 py-1.5 md:px-2 md:py-1"} border-s-[3px] transition-[filter,opacity] hover:brightness-[0.97] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-frame)] text-[var(--cal-muted)]" : "border-transparent"}`}>
+        style={f.dead ? undefined : { backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar, borderInlineStartStyle: oneOff ? "dashed" : "solid" }}
+        className={`block w-full h-full overflow-hidden text-start rounded-[6px] ring-1 ring-white ${tight ? "px-1.5 py-0 flex items-center" : "px-2 py-1"} border-s-4 transition-[filter,opacity] hover:brightness-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-line-day)] bg-white/70 text-[var(--cal-faint)]" : ""}`}>
         {tight ? (
-          <span className="flex items-center gap-1 min-w-0 w-full text-[12px] leading-none">
-            <span className={`truncate font-bold ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
-            <span className="shrink-0 tabular-nums text-[var(--cal-muted)]">{s.start}</span>
+          <span className="flex items-center gap-1.5 min-w-0 w-full text-[12px] leading-none">
+            <span className={`truncate font-semibold ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
+            <bdi dir="ltr" className="shrink-0 tabular-nums opacity-70">{s.start}</bdi>
             {f.warn && !f.dead && <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-[var(--cal-now)]" />}
           </span>
         ) : <>
-        <span className="flex items-start gap-1.5">
-          <span className={`flex-1 min-w-0 text-[15px] md:text-[13.5px] font-bold leading-snug line-clamp-2 ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
-          <span className="flex items-center gap-1.5 pt-1 shrink-0">
-            {f.warn && !f.dead && <span className="w-2 h-2 rounded-full bg-[var(--cal-now)]" />}
-            {f.soft && !f.warn && <span className="w-2 h-2 rounded-full bg-[#e08a00]" title={f.soft.join(", ")} />}
-            {f.note && !f.dead && <span className="text-[10px] leading-none text-[var(--cal-muted)]">◆</span>}
-            {s.change && !s.change.published && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
-          </span>
+        <span className="flex items-start gap-1">
+          <span className={`flex-1 min-w-0 text-[13px] font-semibold leading-tight line-clamp-2 ${s.kind === "cancelled" ? "line-through" : ""}`}>{s.workshopName}</span>
+          {f.warn && !f.dead && <span className="mt-1 w-2 h-2 shrink-0 rounded-full bg-[var(--cal-now)]" title={f.warn.join(", ")} />}
+          {f.soft && !f.warn && <span className="mt-1 w-2 h-2 shrink-0 rounded-full bg-[#e08a00]" title={f.soft.join(", ")} />}
+          {s.change && !s.change.published && <span className="mt-1 w-1.5 h-1.5 shrink-0 rounded-full bg-amber-500" title="שינוי שטרם פורסם" />}
         </span>
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs md:text-[11.5px] tabular-nums">
-          <bdi dir="ltr" className="font-semibold whitespace-nowrap text-[var(--cal-muted)]">{s.start}<span className="hidden @[6.5rem]:inline">–{s.end}</span></bdi>
-          {s.kind === "cancelled" && <span className="font-bold text-[#b42318]">בוטל</span>}
-          {showRoom && (
-            <span className="inline-flex items-center gap-1 max-w-full px-1.5 rounded bg-white/80 font-bold" style={{ color: t.ink }}>
-              <MapPin className="w-3 h-3 shrink-0" /><span className="truncate">{f.room}</span>
-            </span>
-          )}
+        <span className="block mt-0.5 truncate text-[11.5px] leading-tight opacity-80">
+          {s.kind === "cancelled" ? <span className="font-bold text-[#b42318]">בוטל · </span> : null}
+          <bdi dir="ltr" className="tabular-nums">{s.start}<span className="hidden @[6.5rem]:inline">–{s.end}</span></bdi>
+          {showRoom && <span> · {f.room}</span>}
         </span>
-        {meta && !f.dead && <span className="block mt-0.5 text-xs md:text-[11.5px] leading-snug line-clamp-2 text-[var(--cal-muted)]">{meta}</span>}
-        {s.note && !f.dead && <span className="block mt-0.5 text-xs md:text-[11.5px] leading-snug line-clamp-2 italic text-[var(--cal-ink)]/80">{s.note}</span>}
-        {(f.special || oneOff || f.count || f.joint) && !f.dead && (
-          <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px] font-semibold">
-            {f.joint && <span className="px-1.5 rounded bg-white text-[var(--cal-ink)] ring-1 ring-current/30" style={{ color: t.ink }}>משותף</span>}
-            {f.special && <span className="px-1.5 rounded bg-white/80" style={{ color: t.ink }}>{f.special}</span>}
+        {meta && !f.dead && <span className="hidden [@container(min-height:60px)]:block mt-0.5 truncate text-[11.5px] leading-tight opacity-70">{meta}</span>}
+        {s.note && !f.dead && <span className="hidden [@container(min-height:76px)]:block mt-0.5 truncate text-[11.5px] leading-tight italic opacity-70">{s.note}</span>}
+        {tags && (
+          <span className="hidden [@container(min-height:92px)]:flex mt-1 flex-wrap items-center gap-1 text-[10.5px] font-semibold">
+            {f.special && <span className="px-1.5 rounded bg-white/70">{f.special}</span>}
             {oneOff && <span className="px-1.5 rounded bg-[#fff0c2] text-[#6b4700]">{s.kind === "extra" ? "חד-פעמי" : "הוזז"}</span>}
-            {f.count ? <span className="px-1.5 rounded bg-black/[0.06] tabular-nums text-[var(--cal-muted)]" title={`${f.count} ${f.staffOnly ? "בצוות" : "משתתפים"}`}>{f.count} {f.staffOnly ? "בצוות" : "משתתפים"}{f.absent ? ` · ${f.absent} חסרים` : ""}</span> : null}
-            {f.warn && !f.dead && <span className="text-[#b42318] font-bold">{f.warn[0]}{f.warn.length > 1 ? ` (+${f.warn.length - 1})` : ""}</span>}
+            {f.count ? <span className="px-1.5 rounded bg-white/70 tabular-nums">{f.count} {f.staffOnly ? "בצוות" : "משתתפים"}{f.absent ? ` · ${f.absent} חסרים` : ""}</span> : null}
           </span>
         )}
         </>}
@@ -193,17 +187,14 @@ function Peek({ s, f, rect, c, accent }: { s: Session; f: ReturnType<typeof fact
 
 /** Fixed daily entries (lunch, break, transport): a quiet hatched band, not a card. */
 function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boolean; tight?: boolean }) {
-  const g = groups || c.showGroups || s.groupIds.length ? c.groupsOf(s.groupIds) : "";
+  const g = groups || c.showGroups ? c.groupsOf(s.groupIds) : "";
   const room = c.roomOf(s.locationId);
   return (
     <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
-      style={{ backgroundImage: "repeating-linear-gradient(135deg, rgba(43,33,27,0.04) 0 6px, transparent 6px 12px)" }}
-      className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight py-0" : ""} bg-[var(--cal-ink)]/[0.04] text-[var(--cal-muted)] text-xs md:text-[11.5px] ${c.dim(s) ? "opacity-30" : ""}`}>
-      {tight ? <span className="flex items-center gap-1.5 h-full min-w-0"><span className="truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span> : <>
-      <bdi dir="ltr" className="font-semibold tabular-nums">{s.start}–{s.end}</bdi>{" "}
-      <span className="font-semibold line-clamp-2">{s.workshopName}{g ? ` · ${g}` : ""}{room ? ` · ${room}` : ""}</span>
-      {s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
-      </>}
+      className={`block w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 ${tight ? "leading-tight py-0" : ""} bg-[#f3f1ed] text-[var(--cal-muted)] text-xs md:text-[11px] ${c.dim(s) ? "opacity-30" : ""}`}>
+      <span className="flex items-center gap-1.5 min-w-0"><span className="truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span>
+      {!tight && (g || room) && <span className="block truncate">{[g, room].filter(Boolean).join(" · ")}</span>}
+      {!tight && s.duty && <span className="block line-clamp-2 text-[var(--cal-ink)]/80">{dutyText(s.duty)}</span>}
     </button>
   );
 }
@@ -243,8 +234,6 @@ export interface DragApi {
 
 /** Text selection off while dragging. Returns the previous value. (Kept outside the component: it touches the page, not React state.) */
 function setUserSelect(v: string): string { const prev = document.body.style.userSelect; document.body.style.userSelect = v; return prev; }
-/** A frame's header: a solid band in its colour with white text, so frames tell apart at a glance. */
-const frameBand = (hue: number): React.CSSProperties => ({ backgroundColor: `hsl(${hue} 55% 38%)`, color: "#fff" });
 const STEP = 15;
 
 interface DragState {
@@ -277,7 +266,7 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
   // Google layout: each column is one track; quiet bands (breaks, meals) lie behind, everything else is packed.
   const packed = columns.map(col => packDay(col.sessions.filter(s => !s.band)));
   // Name the group on cards when one column holds sessions of several groups (they no longer get lanes of their own).
-  const mixed = columns.map(col => col.showGroups || new Set(col.sessions.flatMap(s => s.groupIds)).size > 1);
+  const mixed = columns.map(col => col.showGroups || new Set(col.sessions.filter(s => !s.band && s.groupIds.length === 1).map(s => s.groupIds[0])).size > 1);
 
   const cols = `2.75rem repeat(${columns.length}, minmax(${laneMin}rem, 1fr))`;
   const rows = `auto repeat(${times.length - 1}, ${rowPx}px)`;
@@ -427,12 +416,12 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
           const pk = packed[k];
           return (
             <div key={col.id} className="contents">
-              <div className={`pointer-events-none ${col.hue !== undefined ? "border-s-2 border-[var(--cal-line-frame)]" : "border-s border-[var(--cal-line-day)]"}`} style={{ gridRow: "1 / -1", gridColumn: c1 }} />
-              {col.hue !== undefined && <div className="pointer-events-none" style={{ gridRow: `2 / -1`, gridColumn: c1, backgroundColor: `hsl(${col.hue} 50% 50% / 0.06)` }} />}
+              <div className="pointer-events-none border-s border-[var(--cal-line-day)]" style={{ gridRow: "1 / -1", gridColumn: c1 }} />
+              {/* Header: neutral, as in Google Calendar; a frame (program / group) is marked by a thin line in its colour. */}
               <div data-col={k} className="sticky top-[3.25rem] z-20 bg-[var(--cal-surface)] px-2 pt-2 pb-2 text-center text-[var(--cal-ink)] border-b border-[var(--cal-frame)]"
-                style={{ gridRow: 1, gridColumn: c1, ...(col.hue !== undefined ? frameBand(col.hue) : {}) }}>
+                style={{ gridRow: 1, gridColumn: c1, ...(col.hue !== undefined ? { boxShadow: `inset 0 3px 0 hsl(${col.hue} 45% 56%)` } : {}) }}>
                 {col.header}
-                {hasSub && <div className="mt-1 min-h-[1.25rem]">{col.sub && <span className={`inline-block max-w-full truncate px-2 rounded-full text-[11px] font-medium ${col.hue !== undefined ? "bg-white/25 text-white" : "bg-[var(--cal-ink)]/[0.06] text-[var(--cal-muted)]"}`}>{col.sub}</span>}</div>}
+                {hasSub && <div className="mt-1 min-h-[1.25rem]">{col.sub && <span className="inline-block max-w-full truncate px-2 rounded-full text-[11px] font-medium bg-[var(--cal-ink)]/[0.05] text-[var(--cal-muted)]">{col.sub}</span>}</div>}
               </div>
 
               {/* The day's body: empty space creates, cards sit on top at their time. */}
@@ -444,7 +433,7 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
                 )}
                 {/* Breaks and meals: a quiet band behind the cards, the full width of the day. */}
                 {col.sessions.filter(s => s.band).map(s => (
-                  <div key={s.id} className="absolute inset-x-0.5 z-[1] @container" style={{ top: top(s.start), height: height(s) }}>
+                  <div key={s.id} className="absolute inset-x-0.5 z-[1] [container-type:size]" style={{ top: top(s.start), height: height(s) }}>
                     <SessionCard s={s} mode={mode} c={c} groups={mixed[k]} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
                   </div>
                 ))}
@@ -454,7 +443,7 @@ export function TimeGrid({ columns, mode, laneMin, corner, drag: dragApi, hourPx
                   return (
                     <div key={s.id} onPointerDown={e => startDrag(e, s, "move")}
                       onClickCapture={e => { if (justDragged.current) { e.stopPropagation(); e.preventDefault(); } }}
-                      className={`group absolute z-[2] hover:z-[18] focus-within:z-[18] min-w-0 @container ${dragApi?.can(s) ? "cursor-grab active:cursor-grabbing" : ""} ${drag?.started && drag.s.id === s.id ? "opacity-40" : ""}`}
+                      className={`group absolute z-[2] hover:z-[18] focus-within:z-[18] min-w-0 [container-type:size] ${dragApi?.can(s) ? "cursor-grab active:cursor-grabbing" : ""} ${drag?.started && drag.s.id === s.id ? "opacity-40" : ""}`}
                       style={{ top: top(s.start), height: height(s), insetInlineStart: `calc(${start}% + ${GAP}px)`, width: `calc(${w}% - ${GAP * 2}px)` }}>
                       <SessionCard s={s} mode={mode} c={c} groups={mixed[k]} tight={(toMin(s.end) - toMin(s.start)) * PX_PER_MIN < 40} />
                       {dragApi?.can(s) && (
