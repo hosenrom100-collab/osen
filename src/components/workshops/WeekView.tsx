@@ -117,11 +117,13 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
   // Desktop, Google Calendar style: name, then time · room. Who and the small tags appear only when the card is tall
   // enough to hold them (the wrapper is a size container); everything else is in the hover peek and the details.
   const tags = !f.dead && (f.special || oneOff || f.count);
+  // Several groups in the column: a strip in the group's colour along the top tells whose card it is, even when the card is too narrow for its name.
+  const gHue = groups && !f.dead && s.groupIds.length === 1 ? c.groupHue?.(s.groupIds[0]) : undefined;
   return (
     <>
       <button onClick={() => { leave(); c.onOpen(s); }} onMouseEnter={enter} onMouseLeave={leave} onPointerDown={leave}
         aria-label={[`${s.start}–${s.end}`, s.workshopName, f.room && `מרחב ${f.room}`, f.staff, f.grp, f.count ? `${f.count} משתתפים${f.absent ? `, ${f.absent} חסרים` : ""}` : "", f.note, f.warn?.join(", ")].filter(Boolean).join(", ")}
-        style={f.dead ? undefined : { backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar, borderInlineStartStyle: oneOff ? "dashed" : "solid" }}
+        style={f.dead ? undefined : { backgroundColor: t.fill, color: t.ink, borderInlineStartColor: t.bar, borderInlineStartStyle: oneOff ? "dashed" : "solid", boxShadow: gHue !== undefined ? `inset 0 3px 0 ${hueStyle(gHue).bar}` : undefined }}
         className={`block w-full h-full overflow-hidden text-start rounded-[6px] ring-1 ring-white ${tight ? "px-1.5 py-0 flex items-center" : "px-2 py-1 flex flex-col justify-start"} border-s-4 transition-[filter,opacity] hover:brightness-[0.96] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.dim(s) ? "opacity-30" : ""} ${f.dead ? "border border-dashed border-[var(--cal-line-day)] bg-white/70 text-[var(--cal-faint)]" : ""}`}>
         {tight ? (
           <span className="flex items-center gap-1.5 min-w-0 w-full text-[12px] leading-none">
@@ -142,7 +144,7 @@ function Card({ s, mode, c, groups, compact, tight }: { s: Session; mode: Mode; 
           {showRoom && <span className="hidden @[8rem]:inline"> · {f.room}</span>}
         </span>
         {meta && !f.dead && <span className="hidden [@container(min-height:60px)_and_(min-width:7rem)]:block mt-0.5 truncate text-[11.5px] leading-tight opacity-70">{meta}</span>}
-        {s.note && !f.dead && <span className="hidden [@container(min-height:76px)]:block mt-0.5 truncate text-[11.5px] leading-tight italic opacity-70">{s.note}</span>}
+        {s.note && !f.dead && <span className="hidden [@container(min-height:76px)_and_(min-width:8rem)]:block mt-0.5 truncate text-[11.5px] leading-tight italic opacity-70">{s.note}</span>}
         {tags && (
           <span className="hidden [@container(min-height:92px)_and_(min-width:9rem)]:flex mt-1 whitespace-nowrap flex-wrap items-center gap-1 text-[10.5px] font-semibold">
             {f.special && <span className="px-1.5 rounded bg-white/70">{f.special}</span>}
@@ -189,8 +191,9 @@ function Peek({ s, f, rect, c, accent }: { s: Session; f: ReturnType<typeof fact
 function BandCard({ s, c, groups, tight }: { s: Session; c: Common; groups?: boolean; tight?: boolean }) {
   const g = groups || c.showGroups ? c.groupsOf(s.groupIds) : "";
   const room = c.roomOf(s.locationId);
+  const gHue = groups && s.groupIds.length === 1 ? c.groupHue?.(s.groupIds[0]) : undefined; // one group's meal among several groups: its strip
   return (
-    <button onClick={() => c.onOpen(s)} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
+    <button onClick={() => c.onOpen(s)} style={gHue !== undefined ? { boxShadow: `inset 0 3px 0 ${hueStyle(gHue).bar}` } : undefined} title={`${s.start}–${s.end} ${s.workshopName}${g ? ` · ${g}` : ""}${room ? ` · ${room}` : ""}${s.duty ? ` · ${dutyText(s.duty)}` : ""}`}
       className={`flex flex-col ${tight ? "justify-center leading-tight py-0" : "justify-start"} w-full h-full overflow-hidden text-start rounded-md px-2.5 py-0.5 md:px-2 bg-[#f3f1ed] text-[var(--cal-muted)] text-xs md:text-[11px] ${c.dim(s) ? "opacity-30" : ""}`}>
       <span className={`flex ${tight ? "" : "flex-wrap"} items-center gap-x-1.5 min-w-0`}><span className="max-w-full truncate font-semibold">{s.workshopName}</span><bdi dir="ltr" className="shrink-0 tabular-nums">{s.start}–{s.end}</bdi></span>
       {!tight && (g || room) && <span className="block truncate">{[g, room].filter(Boolean).join(" · ")}</span>}

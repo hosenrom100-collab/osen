@@ -425,6 +425,9 @@ export default function SchedulePage() {
   // How many cancelled sessions are hidden in what is on screen (shown next to the menu option).
   const shownDates = new Set(view === "day" ? [selectedDay] : dates);
   const cancelledCount = showCancelled ? 0 : all.filter(s => s.kind === "cancelled" && shownDates.has(s.date) && (!programSel.length || programSel.includes(s.programId))).length;
+  // Groups whose cards share the screen (their dot colours), unless the cards are already coloured by group.
+  const groupKey = colorBy === "group" || mode !== "program" || view !== "week" ? [] : [...new Set(sessions.filter(s => !s.band && s.groupIds.length === 1).map(s => s.groupIds[0]))]
+    .map(id => ({ id, name: groupName(id), hue: groupHue(id, refs.groups, refs.programs) })).filter((g): g is { id: string; name: string; hue: number } => !!g.name && g.hue !== undefined);
   const legend = (() => {
     const seen = new Map<string, { key: string; label: string; hue: number }>();
     for (const s of sessions) {
@@ -603,8 +606,19 @@ export default function SchedulePage() {
           </div>
         </header>
 
-        {legend.length > 1 && colorBy !== "workshop" && (
+        {(legend.length > 1 && colorBy !== "workshop" || groupKey.length > 1) && (
           <div className="no-print px-3 md:px-4 pt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="מקרא">
+            {/* Several groups on screen: the strip along the top of each card is its group; clicking one shows only that group. */}
+            {groupKey.length > 1 && (
+              <span className="hidden md:flex items-center gap-1 me-2">
+                {groupKey.map(g => (
+                  <button key={g.id} onClick={() => setGroupSel([g.id])} title={`רק ${g.name}`}
+                    className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold text-[var(--foreground)]/80 border border-[var(--border)] hover:bg-[var(--foreground)]/5">
+                    <span className="w-3.5 h-[3px] rounded-full" style={{ backgroundColor: hueStyle(g.hue).bar }} aria-hidden />{g.name}
+                  </button>
+                ))}
+              </span>
+            )}
             {legend.map(l => (
               <button key={l.key} onClick={() => setFocus(f => (f === l.key ? null : l.key))} aria-pressed={focus === l.key}
                 className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border transition-colors ${focus === l.key ? "border-[var(--foreground)]/40 bg-[var(--foreground)]/5" : "border-transparent hover:bg-[var(--foreground)]/5 text-[var(--foreground)]/70"}`}>
