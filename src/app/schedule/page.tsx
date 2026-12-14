@@ -24,8 +24,7 @@ import { notifyStaff, Refs } from "@/lib/workshops/data";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
 import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { transferTargets } from "@/lib/workshops/transferCore";
-import { ColorBy, groupHue, hueStyle, programHue, programShort, sessionHue } from "@/lib/workshops/colors";
-import { typeById } from "@/lib/workshops/activityTypes";
+import { groupHue, hueStyle, programHue, programShort, sessionHue } from "@/lib/workshops/colors";
 import { ActivityTypesDialog } from "@/components/workshops/ActivityTypesDialog";
 import { CopyScheduleDialog } from "@/components/workshops/CopyScheduleDialog";
 import { EventPrefill, NewEventDialog } from "@/components/workshops/NewEventDialog";
@@ -58,7 +57,6 @@ type Mode = "program" | "staff" | "space";
 interface Row { id: string; label: string; hue?: number; match: (s: Session) => boolean; closedReason: (date: string) => string | undefined }
 type View = "week" | "day" | "month";
 const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "לפי איש צוות"], ["space", "לפי מרחב"]];
-const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["group", "קבוצה"], ["workshop", "סדנה"]];
 const VIEWS: [View, string][] = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
 
 export default function SchedulePage() {
@@ -92,8 +90,6 @@ export default function SchedulePage() {
     const saved = readSaved<string[] | null>("groups", null); if (saved) return saved.slice(0, 1);
     const g = homePref().groupId; return g ? [g] : [];
   });
-  const [colorBy, setColorBy] = useState<ColorBy>(() => readSaved<ColorBy>("colorBy", "type"));
-  const [focus, setFocus] = useState<string | null>(null);
   const [showTypes, setShowTypes] = useState(false);
   const [creating, setCreating] = useState<{ date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill } | null>(null);
   // Cancelled sessions are hidden by default (as declined events are in Google Calendar), so live ones get the room.
@@ -133,7 +129,7 @@ export default function SchedulePage() {
   const hovered = useRef<Session | null>(null);
   const [clip, setClip] = useState<Session | null>(null);
   useEffect(() => {
-    save("mode", mode); save("programs", programSel); save("groups", groupSel); save("view", view); save("colorBy", colorBy);
+    save("mode", mode); save("programs", programSel); save("groups", groupSel); save("view", view);
     try {
       const q = new URLSearchParams();
       if (programSel.length) q.set("program", programSel.join(","));
@@ -141,7 +137,7 @@ export default function SchedulePage() {
       if (view !== "week") q.set("view", view);
       window.history.replaceState(null, "", q.size ? `?${q}` : window.location.pathname);
     } catch { /* ignore */ }
-  }, [mode, programSel, groupSel, view, colorBy]);
+  }, [mode, programSel, groupSel, view]);
   const [editing, setEditing] = useState<{ session: Session | null; extra?: { date: string; programId?: string } } | null>(null);
   // Attendance of one session, and who of each session of the week is marked away.
   const [attending, setAttending] = useState<Session | null>(null);
@@ -378,8 +374,6 @@ export default function SchedulePage() {
   const workshopById = new Map(workshops.map(w => [w.id, w]));
   // What the month grid and the לוז board share.
   const common = {
-    hueOf: (s: Session) => sessionHue(s, colorBy, types, refs.programs, refs.groups),
-    dim: (s: Session) => (focusKey !== null && legendKey(s) !== focusKey) || (needle !== "" && !matches(s)),
     // Ctrl+C copies the activity under the pointer (managers), Ctrl+V pastes it as a new one.
     onHover: (s: Session | null) => { hovered.current = s; },
     // Breakfast opens the day's duty picker, another fixed meal/break its program's schedule settings; everything else opens the session.
@@ -390,22 +384,9 @@ export default function SchedulePage() {
   const matches = (s: Session) => [s.workshopName, s.note, ...(s.duty || []), roomOf(s.locationId), ...s.staffIds.map(nameOf), groupsOf(s.groupIds), ...(s.fixedBlock || !s.hasParticipants ? [] : firstNames(participantsOf(s, workshopById.get(s.workshopId), patients)))]
     .some(v => !!v && v.toLowerCase().includes(needle));
   const hits = needle ? sessions.filter(matches).length : 0;
-  const legendKey = (s: Session) => (colorBy === "type" ? s.activity : colorBy === "program" ? s.programId : colorBy === "group" ? (s.groupIds.length === 1 ? s.groupIds[0] : `p:${s.programId}`) : s.workshopId);
-  const focusKey = focus;
   // How many cancelled sessions are hidden in what is on screen (shown next to the menu option).
   const shownDates = new Set(view === "day" ? [selectedDay] : dates);
   const cancelledCount = showCancelled ? 0 : all.filter(s => s.kind === "cancelled" && shownDates.has(s.date) && (!programSel.length || programSel.includes(s.programId))).length;
-  // Groups whose cards share the screen (their dot colours), unless the cards are already coloured by group.
-  const groupKey = colorBy === "group" || mode !== "program" || view !== "week" || (onlyProgram && !groupSel[0]) ? [] : [...new Set(sessions.filter(s => !s.band && s.groupIds.length === 1).map(s => s.groupIds[0]))]
-    .map(id => ({ id, name: groupName(id), hue: groupHue(id, refs.groups, refs.programs) })).filter((g): g is { id: string; name: string; hue: number } => !!g.name && g.hue !== undefined);
-  const legend = (() => {
-    const seen = new Map<string, { key: string; label: string; hue: number }>();
-    for (const s of sessions) {
-      const k = legendKey(s);
-      if (!seen.has(k)) seen.set(k, { key: k, label: colorBy === "type" ? typeById(types, s.activity).label : colorBy === "program" ? programOf(s.programId)?.name || "—" : colorBy === "group" ? (s.groupIds.length === 1 ? groupName(s.groupIds[0]) || "—" : `${programOf(s.programId)?.name || ""} · משותף`) : s.workshopName, hue: sessionHue(s, colorBy, types, refs.programs, refs.groups) });
-    }
-    return [...seen.values()];
-  })();
   // The day's duty instructor(s), in each day's footer.
   const instructorsNote = (date: string) => instructorsLine(shownPrograms, date, duties, refs.staff);
   const currentProgram = onlyProgram ? programOf(onlyProgram) : undefined;
@@ -485,12 +466,6 @@ export default function SchedulePage() {
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
                   <ul className="absolute inset-x-3 md:inset-x-auto md:left-0 top-full mt-1 z-50 md:w-60 bg-white border border-[var(--border)] rounded-xl md:rounded-md shadow-lg py-1 text-sm max-h-[calc(100dvh-9rem)] overflow-y-auto">
-                    {view === "month" && <>
-                    <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">צבע לפי</li>
-                    {COLOR_BY.map(([k, l]) => (
-                      <li key={k}><button aria-pressed={colorBy === k} className={`w-full text-right px-3 py-1.5 hover:bg-[var(--foreground)]/5 ${colorBy === k ? "font-bold text-[var(--accent)]" : ""}`} onClick={() => { setColorBy(k); setFocus(null); setMenuOpen(false); }}>{l}</button></li>
-                    ))}
-                    </>}
                     <li><label className="flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:bg-[var(--foreground)]/5">
                       <input type="checkbox" checked={showCancelled} onChange={e => setShowCancelled(e.target.checked)} className="accent-[var(--accent)]" />
                       הצגת מפגשים שבוטלו{!showCancelled && cancelledCount ? <span className="ms-auto text-xs text-[var(--foreground)]/50 tabular-nums">{cancelledCount}</span> : null}
@@ -523,28 +498,6 @@ export default function SchedulePage() {
           </div>
         </header>
 
-        {view === "month" && (legend.length > 1 && colorBy !== "workshop" || groupKey.length > 1) && (
-          <div className="no-print px-3 md:px-4 pt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="מקרא">
-            {/* Several groups on screen: the strip along the top of each card is its group; clicking one shows only that group. */}
-            {groupKey.length > 1 && (
-              <span className="hidden md:flex items-center gap-1 me-2">
-                {groupKey.map(g => (
-                  <button key={g.id} onClick={() => setGroupSel([g.id])} title={`רק ${g.name}`}
-                    className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold text-[var(--foreground)]/80 border border-[var(--border)] hover:bg-[var(--foreground)]/5">
-                    <span className="w-3.5 h-[3px] rounded-full" style={{ backgroundColor: hueStyle(g.hue).bar }} aria-hidden />{g.name}
-                  </button>
-                ))}
-              </span>
-            )}
-            {legend.map(l => (
-              <button key={l.key} onClick={() => setFocus(f => (f === l.key ? null : l.key))} aria-pressed={focus === l.key}
-                className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border transition-colors ${focus === l.key ? "border-[var(--foreground)]/40 bg-[var(--foreground)]/5" : "border-transparent hover:bg-[var(--foreground)]/5 text-[var(--foreground)]/70"}`}>
-                <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: hueStyle(l.hue).bar }} aria-hidden />{l.label}
-              </button>
-            ))}
-          </div>
-        )}
-
         {weekChanges.length > 0 && (
           <div className="no-print px-3 md:px-4 pt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
             <button onClick={() => setShowChanges(true)} className="px-2.5 py-0.5 rounded-full bg-[var(--cal-ink)]/[0.06] font-semibold">{view === "month" ? "שינויים החודש" : "שינויים השבוע"} ({weekChanges.length})</button>
@@ -561,7 +514,7 @@ export default function SchedulePage() {
 
         {view === "month" ? (
           <div className="md:px-4 md:pt-3 md:pb-6">
-            <MonthGrid dates={dates} month={monthKey} today={today} sessions={sessions} hueOf={common.hueOf} dim={common.dim}
+            <MonthGrid dates={dates} month={monthKey} today={today} sessions={sessions.filter(s => needle === "" || matches(s))}
               onOpen={common.onOpen} onDay={d => { jumpTo(parseISO(d)); setView("day"); }}
               closedOf={d => closedFor(onlyProgram ?? null, d)} />
           </div>
@@ -596,7 +549,7 @@ export default function SchedulePage() {
             key={editing.session?.id ?? "new"}
             session={editing.session} extra={editing.extra} workshops={activeWorkshops}
             staff={refs.staff} locations={refs.locations} types={types} canEdit={isManager}
-            accent={editing.session ? sessionHue(editing.session, colorBy, types, refs.programs, refs.groups) : undefined}
+            accent={editing.session ? sessionHue(editing.session, "type", types, refs.programs, refs.groups) : undefined}
             groupNames={editing.session ? editing.session.groupIds.map(groupName).filter(Boolean) : []}
             participants={editing.session ? firstNames(participantsOf(editing.session, workshopById.get(editing.session.workshopId), patients)) : []}
             participantIds={editing.session ? participantsOf(editing.session, workshopById.get(editing.session.workshopId), patients).map(p => p.id) : []}
