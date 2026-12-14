@@ -15,7 +15,8 @@ export default function FullAppShell({ children }: { children: React.ReactNode }
         <StaffOnboardingModal />
         <div className="flex min-h-screen">
           <DesktopSidebar />
-          <div className="flex-1 min-w-0 pb-20 md:pb-0 md:h-screen md:overflow-y-auto">
+          {/* On paper the page must flow onto more sheets: a fixed-height scroll box would be cut after one. */}
+          <div className="flex-1 min-w-0 pb-20 md:pb-0 md:h-screen md:overflow-y-auto print:h-auto! print:overflow-visible! print:pb-0!">
             {children}
           </div>
         </div>

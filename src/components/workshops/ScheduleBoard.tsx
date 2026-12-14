@@ -15,6 +15,15 @@ export const BOARD = {
   FOOT_BG: "#fff7ed", FOOT_LINE: "#fdba74", PICK: "#2563eb",
 };
 const C = BOARD;
+// Print the blue headers and tinted rows as they are on screen (browsers drop backgrounds by default).
+export const PRINT_EXACT: CSSProperties = { WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" };
+// A scroll box is never split across pages, so on paper the sideways scroll is turned off; "today" means nothing on paper.
+const PRINT_CSS = `@media print {
+  .lz-scroll { overflow: visible !important; }
+  .lz-day { break-inside: avoid; page-break-inside: avoid; border: 1.5px solid ${BOARD.FRAME} !important; }
+  .lz-today { display: none !important; }
+  .lz-time { width: 70px !important; font-size: 13.5px !important; }
+}`;
 
 export interface BoardDay {
   date: string;
@@ -111,21 +120,23 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
   const cols = n <= 1 ? "" : scroll ? "md:[grid-template-columns:var(--cols-scroll)]"
     : n === 2 ? "md:[grid-template-columns:var(--cols)]" : n === 3 ? "md:grid-cols-2 lg:[grid-template-columns:var(--cols)]" : "md:grid-cols-2 xl:[grid-template-columns:var(--cols)]";
   return (
-    <div className={scroll && n > 1 ? "md:overflow-x-auto print:overflow-visible" : ""}>
-      <div className={`grid gap-3 items-start ${cols} print:[grid-template-columns:var(--cols)]`}
-        style={{ "--cols": `repeat(${n}, minmax(0, 1fr))`, "--cols-scroll": `repeat(${n}, minmax(340px, 1fr))` } as CSSProperties}>
+    <div className={scroll && n > 1 ? "lz-scroll md:overflow-x-auto" : ""} style={PRINT_EXACT}>
+      <style>{PRINT_CSS}</style>
+      {/* On paper: up to three days a row (as on the printed לוז), a day never split across pages. */}
+      <div className={`grid gap-3 items-start ${cols} print:[grid-template-columns:var(--cols-print)]`}
+        style={{ "--cols": `repeat(${n}, minmax(0, 1fr))`, "--cols-scroll": `repeat(${n}, minmax(340px, 1fr))`, "--cols-print": `repeat(${Math.min(n, 3)}, minmax(0, 1fr))` } as CSSProperties}>
         {days.map(day => {
           const team = [...new Set(day.sessions.filter(s => s.kind !== "cancelled" && !s.fixedBlock).flatMap(staffNames))];
           const breakfast = [...new Set(day.sessions.flatMap(s => s.duty || []))];
           const notes = (day.notes || []).filter(Boolean);
           const isToday = today === day.date;
           return (
-            <div key={day.date} data-date={day.date} style={{ border: `${isToday ? 2.5 : 1.5}px solid ${isToday ? C.BLUE : C.FRAME}`, borderRadius: 10, overflow: "hidden", background: "#ffffff", breakInside: "avoid", color: C.INK }}>
+            <div key={day.date} data-date={day.date} className="lz-day" style={{ border: `${isToday ? 2.5 : 1.5}px solid ${isToday ? C.BLUE : C.FRAME}`, borderRadius: 10, overflow: "hidden", background: "#ffffff", breakInside: "avoid", color: C.INK }}>
               <div style={{ background: C.BLUE, color: "#ffffff", display: "flex", alignItems: "center", gap: 6, padding: "7px 10px" }}>
                 <div onClick={onDay ? () => onDay(day.date) : undefined} role={onDay ? "button" : undefined} tabIndex={onDay ? 0 : undefined}
                   onKeyDown={onDay ? (e: KeyboardEvent) => { if (e.key === "Enter") onDay(day.date); } : undefined}
                   style={{ flex: 1, textAlign: "center", fontWeight: 700, fontSize: 18, cursor: onDay ? "pointer" : undefined }}>
-                  יום {DAY_FULL[dayOf(day.date)]} • {shortDate(day.date)}{isToday ? " · היום" : ""}
+                  יום {DAY_FULL[dayOf(day.date)]} • {shortDate(day.date)}{isToday && <span className="lz-today"> · היום</span>}
                 </div>
                 {dayAction?.(day.date)}
               </div>
@@ -139,7 +150,7 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
                 return (
                   <div key={i} {...(one ? act(one) : {})}
                     style={{ display: "flex", gap: 10, padding: "7px 10px", borderTop: i || day.closure ? `1px solid ${C.ROW_LINE}` : "none", background: one?.band ? (quiet ? C.QUIET_BG : C.BAND_BG) : cards.length ? C.ROW_BG : "#ffffff", ...(one ? { ...pointer(one), ...picked(one) } : {}) }}>
-                    <div dir="ltr" style={{ width: 86, flexShrink: 0, textAlign: "right", fontWeight: 700, fontSize: 15, color: C.BLUE_INK, lineHeight: 1.5, whiteSpace: "nowrap" }}>{hm(row.start)}–{hm(row.end)}</div>
+                    <div dir="ltr" className="lz-time" style={{ width: 86, flexShrink: 0, textAlign: "right", fontWeight: 700, fontSize: 15, color: C.BLUE_INK, lineHeight: 1.5, whiteSpace: "nowrap" }}>{hm(row.start)}–{hm(row.end)}</div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       {one && item(one, { quiet })}
                       {labels.map(s => (
@@ -172,12 +183,12 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
 }
 
 /** The board's heading: "לו״ז …" and the week, with the colour key. */
-export function BoardHeading({ title, sub }: { title: string; sub: string }) {
+export function BoardHeading({ title, sub, legend = true }: { title: string; sub: string; legend?: boolean }) {
   return (
-    <div style={{ padding: "0 4px 12px" }}>
+    <div style={{ padding: "0 4px 12px", ...PRINT_EXACT }}>
       <div style={{ fontSize: 26, fontWeight: 800, color: C.BLUE_INK, lineHeight: 1.2 }}>לו״ז {title}</div>
       <div style={{ fontSize: 14, color: C.SOFT, marginTop: 4 }}>
-        {sub} · <span style={{ color: C.STAFF }}>צוות</span> · <span style={{ color: C.ROOM }}>מרחב</span>
+        {sub}{legend && <> · <span style={{ color: C.STAFF }}>צוות</span> · <span style={{ color: C.ROOM }}>מרחב</span></>}
       </div>
     </div>
   );

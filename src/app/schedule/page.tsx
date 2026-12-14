@@ -18,7 +18,7 @@ import { SessionEditor } from "@/components/workshops/SessionEditor";
 import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendanceSheet";
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { SeriesDays } from "@/components/workshops/SeriesDays";
-import { ScheduleBoard } from "@/components/workshops/ScheduleBoard";
+import { BoardHeading, ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 import { clashesAt, findConflicts } from "@/lib/workshops/conflicts";
 import { notifyStaff, Refs } from "@/lib/workshops/data";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
@@ -369,7 +369,6 @@ export default function SchedulePage() {
 
   if (loading || !refs) return <PageSkeleton />;
 
-  const rangeLabel = view === "month" ? format(parseISO(`${monthKey}-01`), "LLLL yyyy", { locale: he }) : `${format(weekStart, "d.M")} – ${format(addDays(weekStart, 6), "d.M.yyyy")}`; // print title only
   const programOf = (id: string) => refs.programs.find(p => p.id === id);
   const workshopById = new Map(workshops.map(w => [w.id, w]));
   // What the month grid and the לוז board share.
@@ -390,13 +389,28 @@ export default function SchedulePage() {
   // The day's duty instructor(s), in each day's footer.
   const instructorsNote = (date: string) => instructorsLine(shownPrograms, date, duties, refs.staff);
   const currentProgram = onlyProgram ? programOf(onlyProgram) : undefined;
+  // The days on the board (week or day view). A search hides what does not match (the board has no faded state).
+  const boardDays = view === "month" ? [] : (view === "week" ? days.map(d => dates[d]) : [selectedDay]).map(date => {
+    const reason = closedFor(onlyProgram ?? null, date);
+    const list = sessions.filter(s => s.date === date && (view === "week" || rows.some(r => r.match(s))) && (needle === "" || matches(s)));
+    return { date, sessions: list, closure: reason ? { reason } : null, notes: [instructorsNote(date) || ""] };
+  }).filter(d => view === "day" || d.sessions.length || d.closure);
+  // The printed heading, as on the shared לוז: "לו״ז <program · group>" and the dates.
+  const printTitle = [
+    programSel.length === 1 ? programOf(programSel[0])?.name : programSel.length > 1 ? programSel.map(id => programShort(programOf(id))).join(" + ") : "כל התוכניות",
+    groupSel[0] ? groupName(groupSel[0]) : "",
+  ].filter(Boolean).join(" · ");
+  const year = (view === "day" ? selectedDay : dates[0]).slice(0, 4);
+  const printSub = view === "month" ? format(parseISO(`${monthKey}-01`), "LLLL yyyy", { locale: he })
+    : view === "day" ? `יום ${DAY_FULL[dayOf(selectedDay)]} ${shortDate(selectedDay)}.${year}`
+    : `שבוע ${shortDate(boardDays[0]?.date || dates[0])}–${shortDate(boardDays[boardDays.length - 1]?.date || dates[6])}.${(boardDays[boardDays.length - 1]?.date || dates[6]).slice(0, 4)}`;
   const dayLabel = `${DAY_FULL[dayOf(selectedDay)]} ${shortDate(selectedDay)}`;
   const dayUrl = `/schedule/day?date=${selectedDay}${onlyProgram ? `&program=${onlyProgram}` : ""}${groupSel[0] ? `&group=${groupSel[0]}` : ""}`;
   const activeWorkshops = workshops.filter(w => w.status === "active");
 
   return (
     <RoleGuard allowedRoles={["admin", "manager", "instructor", "social_worker", "employee", "logistics"]} redirectTo="/">
-      <style>{`@media print { aside, nav, .no-print { display: none !important; } @page { size: A4 landscape; margin: 10mm; } body { background: #fff !important; } }`}</style>
+      <style>{`@media print { aside, nav, .no-print { display: none !important; } @page { size: A4 landscape; margin: 8mm; } body { background: #fff !important; } }`}</style>
       <div dir="rtl" style={LIGHT_VARS} className="min-h-screen bg-white text-[var(--foreground)] pb-24 md:pb-8">
         <header className="no-print sticky top-0 z-30 bg-white border-b border-[var(--cal-frame)]">
           <div className="px-3 md:px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -510,7 +524,7 @@ export default function SchedulePage() {
           </div>
         )}
 
-        <p className="hidden print:block px-2 py-2 font-bold">{view === "month" ? "יומן חודשי" : "יומן שבועי"} — <bdi dir="ltr">{rangeLabel}</bdi></p>
+        <div className="hidden print:block px-1"><BoardHeading title={printTitle} sub={printSub} legend={view !== "month"} /></div>
 
         {view === "month" ? (
           <div className="md:px-4 md:pt-3 md:pb-6">
@@ -528,12 +542,7 @@ export default function SchedulePage() {
           <div className="px-3 md:px-4 pt-3 pb-6">
             <ScheduleBoard scroll today={today} staff={refs.staff} locations={refs.locations} selectedId={editing?.session?.id}
               groupOrder={refs.groups.map(g => g.id)}
-              days={(view === "week" ? days.map(d => dates[d]) : [selectedDay]).map(date => {
-                const reason = closedFor(onlyProgram ?? null, date);
-                // A search hides what does not match (the board has no faded state).
-                const list = sessions.filter(s => s.date === date && (view === "week" || rows.some(r => r.match(s))) && (needle === "" || matches(s)));
-                return { date, sessions: list, closure: reason ? { reason } : null, notes: [instructorsNote(date) || ""] };
-              }).filter(d => view === "day" || d.sessions.length || d.closure)}
+              days={boardDays}
               empty={needle ? "לא נמצאו פעילויות." : view === "week" ? "אין פעילות מתוכננת בשבוע זה." : "אין פעילות מתוכננת ליום זה."}
               onOpen={s => common.onOpen(s)} onHover={common.onHover}
               onDay={view === "week" ? d => { jumpTo(parseISO(d)); setView("day"); } : undefined}

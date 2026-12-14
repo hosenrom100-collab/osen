@@ -1,7 +1,7 @@
 "use client";
 
 import { DAY_FULL, DAY_SHORT, Session } from "@/lib/workshops/types";
-import { BOARD as C } from "@/components/workshops/ScheduleBoard";
+import { BOARD as C, PRINT_EXACT } from "@/components/workshops/ScheduleBoard";
 import { hm } from "@/lib/workshops/boardRows";
 
 /**
@@ -21,7 +21,9 @@ export function MonthGrid({ dates, month, today, sessions, onOpen, onDay, closed
   const dayIdx = (d: string) => new Date(`${d}T12:00:00`).getDay();
 
   return (
-    <div className="mx-3 md:mx-0" style={{ border: `1.5px solid ${C.FRAME}`, borderRadius: 10, overflow: "hidden", background: "#ffffff", color: C.INK }}>
+    <div className="mx-3 md:mx-0" style={{ border: `1.5px solid ${C.FRAME}`, borderRadius: 10, overflow: "hidden", background: "#ffffff", color: C.INK, ...PRINT_EXACT }}>
+      {/* "Today" means nothing on paper. */}
+      <style>{`@media print { .lz-mtoday { outline: none !important; } .lz-mtoday-num { background: transparent !important; color: ${C.BLUE_INK} !important; } }`}</style>
       <div className="grid grid-cols-7" style={{ background: C.BLUE, color: "#ffffff" }}>
         {weeks[0]?.map(d => (
           <div key={d} className="text-center text-sm md:text-base font-bold py-1.5">
@@ -37,10 +39,10 @@ export function MonthGrid({ dates, month, today, sessions, onOpen, onDay, closed
             const closed = closedOf?.(d);
             const isToday = d === today;
             return (
-              <div key={d} className="min-h-[4.5rem] md:min-h-[7.5rem] p-1 flex flex-col gap-0.5 min-w-0"
+              <div key={d} className={`min-h-[4.5rem] md:min-h-[7.5rem] print:min-h-[5.6rem] p-1 flex flex-col gap-0.5 min-w-0 ${isToday ? "lz-mtoday" : ""}`}
                 style={{ borderInlineStart: di ? `1px solid ${C.ROW_LINE}` : "none", background: out ? C.QUIET_BG : "#ffffff", outline: isToday ? `2px solid ${C.BLUE}` : undefined, outlineOffset: -2 }}>
                 <button onClick={() => onDay(d)} title="פתיחת היום" aria-label={`פתיחת ${d}`}
-                  className="self-center md:self-start min-w-7 h-7 px-1.5 rounded-md text-[13px] font-bold tabular-nums hover:brightness-95"
+                  className={`self-center md:self-start min-w-7 h-7 px-1.5 rounded-md text-[13px] font-bold tabular-nums hover:brightness-95 ${isToday ? "lz-mtoday-num" : ""}`}
                   style={isToday ? { background: C.BLUE, color: "#ffffff" } : { color: out ? C.SOFT : C.BLUE_INK }}>
                   {Number(d.slice(8))}
                 </button>
