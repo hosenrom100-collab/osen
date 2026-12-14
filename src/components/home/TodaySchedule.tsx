@@ -3,28 +3,26 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { addDays } from "date-fns";
-import { Calendar, ChevronLeft, Settings2, Users } from "lucide-react";
+import { Calendar, ChevronLeft, Settings2 } from "lucide-react";
 import { db } from "@/lib/firebase/config";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
-import { hueStyle, programHue } from "@/lib/workshops/colors";
-import { shortDate, toISO, toMin } from "@/lib/workshops/dates";
-import { firstNames, participantsOf } from "@/lib/workshops/people";
-import { DAY_FULL, Session, STAFF_ROLES, canMarkSessionAttendance, staffChangeLabel } from "@/lib/workshops/types";
+import { shortDate, toISO } from "@/lib/workshops/dates";
+import { participantsOf } from "@/lib/workshops/people";
+import { DAY_FULL, Session, STAFF_ROLES, canMarkSessionAttendance } from "@/lib/workshops/types";
 import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendanceSheet";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
-import { dutyText, instructorsLine } from "@/lib/workshops/duties";
+import { instructorsLine } from "@/lib/workshops/duties";
 import { dayOf } from "@/lib/workshops/dates";
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { opensAttendance } from "@/lib/workshops/attendanceEntry";
+import { ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 
 interface Pref { programId: string; groupId: string; mine: boolean }
 const EMPTY: Pref = { programId: "", groupId: "", mine: false };
 const KEY = "home.schedulePref";
 
 const readLocal = (): Pref => { try { return { ...EMPTY, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return EMPTY; } };
-const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
-const mins = toMin;
 
 /** Home-screen schedule: one day, for the program/group each person picks for themselves. */
 export function TodaySchedule() {
@@ -36,10 +34,9 @@ export function TodaySchedule() {
   const dates = useMemo(() => [date], [date]);
   const { refs, workshops, closures, absences, patients, duties, sessions: built, loading } = useScheduleData(dates);
   // Participants marked away (in the session or for the whole day), same as the full calendar.
-  const { absentOf, reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMark);
+  const { reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMark);
   const [pref, setPref] = useState<Pref>(EMPTY);
   const [editing, setEditing] = useState(false);
-  const [now, setNow] = useState(0);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- restores saved choices / loads external data once; nothing to derive during render
@@ -50,8 +47,6 @@ export function TodaySchedule() {
       if (p) { setPref({ ...EMPTY, ...p }); try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* ignore */ } }
     }).catch(() => {});
   }, [user]);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- restores saved choices / loads external data once; nothing to derive during render
-  useEffect(() => { setNow(nowMin()); const t = setInterval(() => setNow(nowMin()), 60000); return () => clearInterval(t); }, []);
 
   const change = (p: Pref) => {
     setPref(p);
@@ -76,14 +71,11 @@ export function TodaySchedule() {
   const closure = closures.find(c => c.date === date && (c.programIds.length === 0 || !pref.programId || c.programIds.includes(pref.programId)));
   const wById = new Map(workshops.map(w => [w.id, w]));
   const away = new Set(absences.filter(a => a.date === date).map(a => a.userId));
-  // Staff on an approved absence today stay listed, marked as away.
-  const nameOf = (id: string) => { const n = (refs.staff.find(p => p.id === id)?.name || "").split(" ")[0]; return n && away.has(id) ? `${n} (בהיעדרות)` : n; };
-  const roomOf = (id?: string) => refs.locations.find(l => l.id === id)?.name || "";
+  // Staff of the day on an approved absence: named in the day's footer.
+  const awayNames = [...new Set(sessions.flatMap(s => s.staffIds).filter(id => away.has(id)))].map(id => (refs.staff.find(p => p.id === id)?.name || "").split(" ")[0]).filter(Boolean);
   const label = [program?.name || "כל התוכניות", groups.find(g => g.id === pref.groupId)?.name].filter(Boolean).join(" · ");
   const dayLabel = offset === 0 ? "היום" : offset === 1 ? "מחר" : `יום ${DAY_FULL[dayOf(date)]}`;
   const sel = "text-sm bg-transparent border border-[var(--border)] rounded-md px-2 py-1.5 outline-none focus:border-[var(--primary)]";
-
-  const state = (s: Session) => offset !== 0 ? "later" : now >= mins(s.end) ? "done" : now >= mins(s.start) ? "now" : "later";
 
   return (
     <section aria-label="הלוז" className="border border-[var(--border)] rounded-lg overflow-hidden bg-[var(--card-bg,var(--surface))]">
@@ -116,54 +108,12 @@ export function TodaySchedule() {
         </div>
       )}
 
-      <div className="px-3 py-2">
-        {closure && <p className="px-2 py-2 mb-1 text-sm font-semibold rounded-md bg-[var(--foreground)]/[0.05]">{closure.reason || "אין פעילות"}</p>}
-        {!closure && instructors && <p className="px-2 py-1.5 mb-1 text-sm font-semibold rounded-md bg-[var(--foreground)]/[0.05]">{instructors}</p>}
-        {sessions.length === 0 && !closure && <p className="py-8 text-center text-sm text-[var(--foreground)]/50">אין פעילות מתוכננת.</p>}
-        <ul>
-          {sessions.map(s => {
-            const st = state(s);
-            const dead = s.kind === "cancelled";
-            const t = hueStyle(programHue(refs.programs.find(p => p.id === s.programId), s.programId));
-            const people = s.fixedBlock || !s.hasParticipants ? [] : participantsOf(s, wById.get(s.workshopId), patients);
-            const count = firstNames(people).length;
-            const absent = absentOf(s.changeId, s.date, people.map(p => p.id));
-            const meta = [s.fixedBlock ? "" : s.staffIds.map(nameOf).filter(Boolean).join(", "), roomOf(s.locationId), !pref.groupId ? s.groupIds.map(id => refs.groups.find(g => g.id === id)?.name).filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
-            // The whole card opens this session's attendance check (same sheet as the full calendar).
-            const clickable = opensAttendance(s, count, canMark);
-            const tag = dead ? "בוטל" : s.kind === "moved-in" ? "הוזז אלינו" : s.kind === "extra" ? "מפגש נוסף" : s.change?.newStart || s.change?.newEnd ? "שעה שונתה" : s.change?.staffIds ? staffChangeLabel(s) : "";
-            return (
-              <li key={s.id} className={`flex items-stretch gap-3 py-1.5 ${st === "done" ? "opacity-50" : ""}`}>
-                <div dir="ltr" className="w-12 shrink-0 text-center text-sm font-bold tabular-nums leading-tight pt-0.5">
-                  {s.start}<div className="text-[11px] font-normal text-[var(--foreground)]/50">{s.end}</div>
-                </div>
-                {s.band ? (
-                  <div className="flex-1 min-w-0 self-center rounded-md bg-[var(--foreground)]/[0.05] px-2.5 py-1 text-xs text-[var(--foreground)]/60 font-medium">{s.workshopName}{meta ? ` · ${meta}` : ""}{s.duty ? <span className="block text-[var(--foreground)]/75">{dutyText(s.duty)}</span> : null}</div>
-                ) : (
-                  <div className={`flex-1 min-w-0 rounded-md border border-s-[3px] px-2.5 py-1.5 ${clickable ? "cursor-pointer transition hover:brightness-95 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]" : ""}`}
-                    style={{ backgroundColor: dead ? undefined : t.fill, borderColor: t.soft, borderInlineStartColor: st === "now" ? "#d92d20" : t.bar }}
-                    {...(clickable ? {
-                      role: "button", tabIndex: 0, "aria-label": `בדיקת נוכחות: ${s.workshopName} ${s.start}`,
-                      onClick: () => setAttending(s),
-                      onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setAttending(s); } },
-                    } : {})}>
-                    <div className="flex items-center gap-2">
-                      <span className={`text-sm font-bold ${dead ? "line-through text-[var(--foreground)]/45" : ""}`}>{s.workshopName}</span>
-                      {st === "now" && <span className="text-[11px] font-bold text-[#d92d20]">עכשיו</span>}
-                      {tag && <span className="px-1.5 rounded text-[11px] font-bold leading-4 bg-[#fff0c2] text-[#8a5a00]">{tag}</span>}
-                      {count > 0 && !dead && <span className="mr-auto flex items-center gap-0.5 text-xs font-semibold tabular-nums text-[var(--foreground)]/65"><Users className="w-3 h-3" />{count}{absent.length > 0 && <span className="text-[#b42318]"> · {absent.length} חסרים</span>}</span>}
-                    </div>
-                    {meta && !dead && <p className="text-xs text-[var(--foreground)]/65 mt-0.5">{meta}</p>}
-                    {s.note && <p className="text-xs mt-0.5 text-[var(--foreground)]/75">{s.note}</p>}
-                    {clickable && (
-                      <span aria-hidden className="mt-1 flex items-center gap-0.5 text-xs font-bold text-[var(--primary)]">בדיקת נוכחות <ChevronLeft className="w-3 h-3" /></span>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+      <div className="p-3">
+        {/* The same לוז board as the calendar; an activity with an attendance check opens it. */}
+        <ScheduleBoard today={offset === 0 ? date : undefined} staff={refs.staff} locations={refs.locations} groupOrder={groups.map(g => g.id)}
+          days={[{ date, sessions, closure: closure || null, notes: closure ? [] : [instructors || "", awayNames.length ? `בהיעדרות: ${awayNames.join(", ")}` : ""] }]}
+          onOpen={s => setAttending(s)}
+          canOpen={s => opensAttendance(s, s.fixedBlock || !s.hasParticipants ? 0 : participantsOf(s, wById.get(s.workshopId), patients).length, canMark)} />
       </div>
 
       <div className="flex items-center justify-between px-4 py-2.5 border-t border-[var(--border)] text-xs font-bold">

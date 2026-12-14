@@ -11,30 +11,15 @@ import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { dayOf, shortDate, toISO, weekDates, weekStartOf } from "@/lib/workshops/dates";
 import { DAY_FULL, Session, staffChangeLabel } from "@/lib/workshops/types";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
-import { dutyText, instructorsLine, isBreakfast } from "@/lib/workshops/duties";
+import { dutyText, instructorsLine } from "@/lib/workshops/duties";
+import { BOARD, BoardHeading, ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 import { btnGhost, btnPrimary, fieldCls } from "@/components/workshops/Dialog";
 
 const readParam = (k: string) => { try { return new URLSearchParams(window.location.search).get(k) || ""; } catch { return ""; } };
 const live = (s: Session) => s.kind !== "cancelled" && s.kind !== "moved-away";
 
 // The card below uses inline styles only: html2canvas cannot read the modern colour functions Tailwind emits.
-const INK = "#1f2937", SOFT = "#6b7280";
-// The weekly board: a blue-framed card per day, staff in red-brown, spaces in green.
-const BLUE = "#1e40af", BLUE_INK = "#1e3a8a", FRAME = "#93c5fd", ROW_LINE = "#dbe7f7", ROW_BG = "#f6f9fe", BAND_BG = "#eef3fb", QUIET_BG = "#f3f4f6";
-const MINI_LINE = "#bfd4ee", STAFF_C = "#9a3412", ROOM_C = "#15803d", FOOT_BG = "#fff7ed", FOOT_LINE = "#fdba74";
-const hm = (t: string) => t.replace(/^0/, "");
-
-// Items that overlap in time share one row; their cards sit side by side in it.
-type Row = { start: string; end: string; items: Session[] };
-function rowsOf(list: Session[]): Row[] {
-  const rows: Row[] = [];
-  for (const s of [...list].sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end))) {
-    const last = rows[rows.length - 1];
-    if (last && s.start < last.end) { last.items.push(s); if (s.end > last.end) last.end = s.end; }
-    else rows.push({ start: s.start, end: s.end, items: [s] });
-  }
-  return rows;
-}
+const INK = BOARD.INK;
 
 export default function DaySharePage() {
   const [date, setDate] = useState(() => readParam("date") || toISO(new Date()));
@@ -169,50 +154,10 @@ export default function DaySharePage() {
 
   if (loading || !refs) return <PageSkeleton />;
 
-  const staffNames = (s: Session) => s.staffIds.map(id => refs?.staff.find(p => p.id === id)?.name || "").filter(Boolean).map(n => n.split(" ")[0]);
-  // A group keeps its side in a row of parallel cards.
-  const groupRank = (s: Session) => (s.groupIds.length === 1 ? programGroups.findIndex(g => g.id === s.groupIds[0]) : -1);
   const year = dates[0]?.slice(0, 4) || "";
   const headTitle = range === "day" ? `${dayName(date)}.${year}`
     : byDay.length ? `שבוע ${shortDate(byDay[0].date)}–${shortDate(byDay[byDay.length - 1].date)}.${year}` : dayTitle;
 
-  // One activity: a full row, or (mini) a small card among parallel ones.
-  const item = (s: Session, { mini = false, quiet = false }: { mini?: boolean; quiet?: boolean }) => {
-    const cancelled = s.kind === "cancelled";
-    const ch = changeText(s);
-    const room = roomOf(s.locationId);
-    const staff = s.fixedBlock ? "" : staffNames(s).join(" + ");
-    const own = withNames ? ownNames(s) : [];
-    // Only a cancellation is marked; other changes already show in the time, staff or space.
-    const badge = cancelled && <span style={{ marginInlineStart: 6, fontSize: 11, fontWeight: 700, padding: "0 6px", borderRadius: 5, background: cancelled ? "#fde2e2" : "#fff0c2", color: cancelled ? "#b42318" : "#8a5a00", whiteSpace: "nowrap" }}>{ch}</span>;
-    const name = <span style={{ textDecoration: cancelled ? "line-through" : "none" }}>{s.workshopName}</span>;
-    if (mini) {
-      return (
-        <div key={s.id} style={{ background: "#ffffff", border: `1px solid ${MINI_LINE}`, borderRadius: 7, padding: "4px 8px 6px", fontSize: 13, lineHeight: 1.4, opacity: cancelled ? 0.6 : 1, minWidth: 0 }}>
-          {/* A small card has no room for a tag: a cancelled one is struck through and faded. */}
-          <div dir="ltr" style={{ fontSize: 11, color: SOFT, textAlign: "left", whiteSpace: "nowrap" }}>{hm(s.start)}–{hm(s.end)}</div>
-          <div style={{ fontWeight: 800, fontSize: 14 }}>{name}</div>
-          {staff && <div style={{ color: STAFF_C }}>{staff}</div>}
-          {room && <div style={{ color: ROOM_C }}>{room}</div>}
-          {s.note && <div style={{ color: SOFT }}>{s.note}</div>}
-          {own.length > 0 && <div style={{ marginTop: 2 }}><span style={{ fontWeight: 700 }}>משתתפים ({own.length}): </span>{own.join(", ")}</div>}
-        </div>
-      );
-    }
-    return (
-      <div style={{ lineHeight: 1.5, opacity: cancelled ? 0.6 : 1 }}>
-        <span style={{ fontWeight: quiet ? 500 : 800, fontSize: 15, color: quiet ? SOFT : INK }}>{name}</span>
-        {s.note && <span style={{ color: ROOM_C, fontSize: 14 }}> ({s.note})</span>}
-        {badge}
-        {(staff || room) && (
-          <div style={{ fontSize: 14 }}>
-            {staff && <span style={{ color: STAFF_C }}>{staff}</span>}{staff && room ? <span style={{ color: SOFT }}> · </span> : null}{room && <span style={{ color: ROOM_C }}>{room}</span>}
-          </div>
-        )}
-        {own.length > 0 && <div style={{ fontSize: 13, marginTop: 2 }}><span style={{ fontWeight: 700 }}>משתתפים ({own.length}): </span>{own.join(", ")}</div>}
-      </div>
-    );
-  };
 
 
 
@@ -263,68 +208,14 @@ export default function DaySharePage() {
         <div className={`${range === "week" ? "max-w-[1400px]" : "max-w-md"} mx-auto px-3 pt-4`}>
           {/* The shareable card — inline styles only (layout classes are fine, colours are not). */}
           <div ref={cardRef} style={{ background: "#ffffff", borderRadius: 14, padding: "16px 14px 18px", color: INK }}>
-            <div style={{ padding: "0 4px 12px" }}>
-              <div style={{ fontSize: 26, fontWeight: 800, color: BLUE_INK, lineHeight: 1.2 }}>לו״ז {title}</div>
-              <div style={{ fontSize: 14, color: SOFT, marginTop: 4 }}>
-                {headTitle} · <span style={{ color: STAFF_C }}>צוות</span> · <span style={{ color: ROOM_C }}>מרחב</span>
-              </div>
-            </div>
-            {byDay.every(d => d.list.filter(s => withStaffEvents || s.audience !== "staff").length === 0 && !d.closure) ? (
-              <div style={{ padding: "24px 0", textAlign: "center", color: SOFT }}>אין פעילות מתוכננת {range === "week" ? "בשבוע זה" : "ליום זה"}.</div>
-            ) : (
-              <div className={`grid gap-3 items-start ${byDay.length <= 1 ? "" : byDay.length === 2 ? "md:[grid-template-columns:var(--cols)]" : byDay.length === 3 ? "md:grid-cols-2 lg:[grid-template-columns:var(--cols)]" : "md:grid-cols-2 xl:[grid-template-columns:var(--cols)]"} print:[grid-template-columns:var(--cols)]`}
-                style={{ "--cols": `repeat(${byDay.length}, minmax(0, 1fr))` } as React.CSSProperties}>
-                {byDay.map(day => {
-                  const shown = day.list.filter(s => withStaffEvents || s.audience !== "staff");
-                  const breakfast = [...new Set(shown.flatMap(s => s.duty || []))];
-                  const team = [...new Set(shown.filter(s => s.kind !== "cancelled" && !s.fixedBlock).flatMap(s => staffNames(s)))];
-                  const duty = !day.closure ? instructorsOf(day.date) : undefined;
-                  return (
-                    <div key={day.date} style={{ border: `1.5px solid ${FRAME}`, borderRadius: 10, overflow: "hidden", background: "#ffffff", breakInside: "avoid" }}>
-                      <div style={{ background: BLUE, color: "#ffffff", textAlign: "center", fontWeight: 700, fontSize: 18, padding: "7px 10px" }}>
-                        יום {DAY_FULL[dayOf(day.date)]} • {shortDate(day.date)}
-                      </div>
-                      {day.closure && <div style={{ padding: "12px", background: QUIET_BG, fontWeight: 700 }}>{day.closure.reason || "אין פעילות"}</div>}
-                      {!day.closure && !shown.length && <div style={{ padding: "12px", color: SOFT, fontSize: 14 }}>אין פעילות</div>}
-                      {rowsOf(shown).map((row, i) => {
-                        const labels = row.items.length > 1 ? row.items.filter(s => s.band) : [];
-                        const cards = row.items.length > 1 ? row.items.filter(s => !s.band).sort((a, b) => groupRank(a) - groupRank(b) || a.start.localeCompare(b.start)) : [];
-                        const one = row.items.length === 1 ? row.items[0] : undefined;
-                        const quiet = !!one?.band && !one.duty && !isBreakfast(one);
-                        return (
-                          <div key={i} style={{ display: "flex", gap: 10, padding: "7px 10px", borderTop: i || day.closure ? `1px solid ${ROW_LINE}` : "none", background: one?.band ? (quiet ? QUIET_BG : BAND_BG) : cards.length ? ROW_BG : "#ffffff" }}>
-                            <div dir="ltr" style={{ width: 86, flexShrink: 0, textAlign: "right", fontWeight: 700, fontSize: 15, color: BLUE_INK, lineHeight: 1.5, whiteSpace: "nowrap" }}>{hm(row.start)}–{hm(row.end)}</div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              {one && item(one, { quiet })}
-                              {labels.map(s => (
-                                <div key={s.id} style={{ color: ROOM_C, fontSize: 14, lineHeight: 1.5 }}>
-                                  {s.workshopName}{s.note ? ` (${s.note})` : ""}{roomOf(s.locationId) ? ` · ${roomOf(s.locationId)}` : ""}
-                                </div>
-                              ))}
-                              {cards.length > 0 && (
-                                <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(cards.length, 2)}, minmax(0, 1fr))`, gap: 6, marginTop: labels.length ? 4 : 0 }}>
-                                  {cards.map(s => item(s, { mini: true }))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {(team.length > 0 || duty || breakfast.length > 0) && (
-                        <div style={{ borderTop: `3px solid ${FOOT_LINE}`, background: FOOT_BG, padding: "8px 12px", fontSize: 14, lineHeight: 1.6 }}>
-                          {team.length > 0 && <div><span style={{ fontWeight: 800, color: STAFF_C }}>צוות: </span>{team.join(", ")}</div>}
-                          {duty && <div>{duty}</div>}
-                          {breakfast.length > 0 && <div>{dutyText(breakfast)}</div>}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <BoardHeading title={title} sub={headTitle} />
+            <ScheduleBoard staff={refs.staff} locations={refs.locations} groupOrder={programGroups.map(g => g.id)}
+              namesOf={withNames ? ownNames : undefined}
+              days={byDay.map(day => ({ date: day.date, closure: day.closure, sessions: day.list.filter(s => withStaffEvents || s.audience !== "staff"), notes: day.closure ? [] : [instructorsOf(day.date) || ""] }))}
+              empty={`אין פעילות מתוכננת ${range === "week" ? "בשבוע זה" : "ליום זה"}.`} />
             {withNames && total > 0 && (
               <div style={{ padding: "4px 6px 0", marginTop: 12 }}>
-                <div style={{ fontWeight: 800, fontSize: 14, margin: "8px 0 6px", color: BLUE_INK }}>משתתפים ({total})</div>
+                <div style={{ fontWeight: 800, fontSize: 14, margin: "8px 0 6px", color: BOARD.BLUE_INK }}>משתתפים ({total})</div>
                 {attendees.map((g, i) => (
                   <div key={i} style={{ fontSize: 14, lineHeight: 1.6, marginBottom: 4 }}>
                     {g.label && <span style={{ fontWeight: 700 }}>{g.label}: </span>}{g.names.join(", ")}

@@ -1,0 +1,192 @@
+"use client";
+
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { DAY_FULL, Session } from "@/lib/workshops/types";
+import { dayOf, shortDate } from "@/lib/workshops/dates";
+import { dutyText, isBreakfast } from "@/lib/workshops/duties";
+
+// The לוז board: a blue-framed card per day, a time column, parallel items as small cards side by side,
+// staff in red-brown, spaces in green, the day's team in a footer. Kept deliberately plain.
+// Inline styles only: the share page turns it into an image with html2canvas, which cannot read Tailwind's colours.
+export const BOARD = {
+  INK: "#1f2937", SOFT: "#6b7280", BLUE: "#1e40af", BLUE_INK: "#1e3a8a", FRAME: "#93c5fd", ROW_LINE: "#dbe7f7",
+  ROW_BG: "#f6f9fe", BAND_BG: "#eef3fb", QUIET_BG: "#f3f4f6", MINI_LINE: "#bfd4ee", STAFF: "#9a3412", ROOM: "#15803d",
+  FOOT_BG: "#fff7ed", FOOT_LINE: "#fdba74", PICK: "#2563eb",
+};
+const C = BOARD;
+
+/** "09:15" → "9:15" */
+export const hm = (t: string) => t.replace(/^0/, "");
+
+// Items that overlap in time share one row; their cards sit side by side in it.
+type Row = { start: string; end: string; items: Session[] };
+export function rowsOf(list: Session[]): Row[] {
+  const rows: Row[] = [];
+  for (const s of [...list].sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end))) {
+    const last = rows[rows.length - 1];
+    if (last && s.start < last.end) { last.items.push(s); if (s.end > last.end) last.end = s.end; }
+    else rows.push({ start: s.start, end: s.end, items: [s] });
+  }
+  return rows;
+}
+
+export interface BoardDay {
+  date: string;
+  sessions: Session[];
+  closure?: { reason?: string } | null;
+  /** Extra footer lines under the team (e.g. the duty instructor). */
+  notes?: string[];
+}
+
+interface Props {
+  days: BoardDay[];
+  staff: { id: string; name: string }[];
+  locations: { id: string; name: string }[];
+  /** Group ids in order: in a row of parallel cards a group keeps its side. */
+  groupOrder?: string[];
+  /** Participant names to list on an item (the share page, when asked for). */
+  namesOf?: (s: Session) => string[];
+  /** Makes items clickable (the calendar opens the activity). */
+  onOpen?: (s: Session, e: MouseEvent | KeyboardEvent) => void;
+  /** Which items open (default: all, when onOpen is given). */
+  canOpen?: (s: Session) => boolean;
+  selectedId?: string | null;
+  /** Today's card gets a stronger frame. */
+  today?: string;
+  /** Click on a day's header (the calendar opens that day). */
+  onDay?: (date: string) => void;
+  /** Something to put at the end of a day's header (e.g. an add button). */
+  dayAction?: (date: string) => ReactNode;
+  /** Lets wide weeks scroll sideways on a computer instead of squeezing the days. */
+  scroll?: boolean;
+  empty?: string;
+}
+
+export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf, onOpen, canOpen = () => true, selectedId, today, onDay, dayAction, scroll, empty = "אין פעילות מתוכננת." }: Props) {
+  const roomOf = (id?: string) => (id ? locations.find(l => l.id === id)?.name || "" : "");
+  const staffNames = (s: Session) => s.staffIds.map(id => staff.find(p => p.id === id)?.name || "").filter(Boolean).map(n => n.split(" ")[0]);
+  const groupRank = (s: Session) => (s.groupIds.length === 1 ? groupOrder.indexOf(s.groupIds[0]) : -1);
+
+  if (!days.some(d => d.sessions.length || d.closure)) {
+    return <div style={{ padding: "24px 0", textAlign: "center", color: C.SOFT }}>{empty}</div>;
+  }
+
+  // Click/keyboard props for an item when the board is interactive.
+  const act = (s: Session) => onOpen && canOpen(s) ? {
+    role: "button", tabIndex: 0, "aria-label": `${s.workshopName} ${hm(s.start)}–${hm(s.end)}`,
+    onClick: (e: MouseEvent) => { e.stopPropagation(); onOpen(s, e); },
+    onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(s, e); } },
+  } : {};
+  const picked = (s: Session): CSSProperties => (selectedId && selectedId === s.id ? { outline: `2px solid ${C.PICK}`, outlineOffset: -2 } : {});
+  const pointer = (s: Session): CSSProperties => (onOpen && canOpen(s) ? { cursor: "pointer" } : {});
+
+  // One activity: a full row, or (mini) a small card among parallel ones.
+  const item = (s: Session, { mini = false, quiet = false }: { mini?: boolean; quiet?: boolean } = {}) => {
+    const cancelled = s.kind === "cancelled";
+    const room = roomOf(s.locationId);
+    const who = s.fixedBlock ? "" : staffNames(s).join(" + ");
+    const own = namesOf ? namesOf(s) : [];
+    const name = <span style={{ textDecoration: cancelled ? "line-through" : "none" }}>{s.workshopName}</span>;
+    if (mini) {
+      return (
+        <div key={s.id} {...act(s)} style={{ background: "#ffffff", border: `1px solid ${C.MINI_LINE}`, borderRadius: 7, padding: "4px 8px 6px", fontSize: 13, lineHeight: 1.4, opacity: cancelled ? 0.6 : 1, minWidth: 0, ...pointer(s), ...picked(s) }}>
+          {/* A small card has no room for a tag: a cancelled one is struck through and faded. */}
+          <div dir="ltr" style={{ fontSize: 11, color: C.SOFT, textAlign: "left", whiteSpace: "nowrap" }}>{hm(s.start)}–{hm(s.end)}</div>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>{name}</div>
+          {who && <div style={{ color: C.STAFF }}>{who}</div>}
+          {room && <div style={{ color: C.ROOM }}>{room}</div>}
+          {s.note && <div style={{ color: C.SOFT }}>{s.note}</div>}
+          {own.length > 0 && <div style={{ marginTop: 2 }}><span style={{ fontWeight: 700 }}>משתתפים ({own.length}): </span>{own.join(", ")}</div>}
+        </div>
+      );
+    }
+    return (
+      <div style={{ lineHeight: 1.5, opacity: cancelled ? 0.6 : 1 }}>
+        <span style={{ fontWeight: quiet ? 500 : 800, fontSize: 15, color: quiet ? C.SOFT : C.INK }}>{name}</span>
+        {s.note && <span style={{ color: C.ROOM, fontSize: 14 }}> ({s.note})</span>}
+        {cancelled && <span style={{ marginInlineStart: 6, fontSize: 11, fontWeight: 700, padding: "0 6px", borderRadius: 5, background: "#fde2e2", color: "#b42318", whiteSpace: "nowrap" }}>בוטל</span>}
+        {(who || room) && (
+          <div style={{ fontSize: 14 }}>
+            {who && <span style={{ color: C.STAFF }}>{who}</span>}{who && room ? <span style={{ color: C.SOFT }}> · </span> : null}{room && <span style={{ color: C.ROOM }}>{room}</span>}
+          </div>
+        )}
+        {own.length > 0 && <div style={{ fontSize: 13, marginTop: 2 }}><span style={{ fontWeight: 700 }}>משתתפים ({own.length}): </span>{own.join(", ")}</div>}
+      </div>
+    );
+  };
+
+  const n = days.length;
+  const cols = n <= 1 ? "" : scroll ? "md:[grid-template-columns:var(--cols-scroll)]"
+    : n === 2 ? "md:[grid-template-columns:var(--cols)]" : n === 3 ? "md:grid-cols-2 lg:[grid-template-columns:var(--cols)]" : "md:grid-cols-2 xl:[grid-template-columns:var(--cols)]";
+  return (
+    <div className={scroll && n > 1 ? "md:overflow-x-auto print:overflow-visible" : ""}>
+      <div className={`grid gap-3 items-start ${cols} print:[grid-template-columns:var(--cols)]`}
+        style={{ "--cols": `repeat(${n}, minmax(0, 1fr))`, "--cols-scroll": `repeat(${n}, minmax(340px, 1fr))` } as CSSProperties}>
+        {days.map(day => {
+          const team = [...new Set(day.sessions.filter(s => s.kind !== "cancelled" && !s.fixedBlock).flatMap(staffNames))];
+          const breakfast = [...new Set(day.sessions.flatMap(s => s.duty || []))];
+          const notes = (day.notes || []).filter(Boolean);
+          const isToday = today === day.date;
+          return (
+            <div key={day.date} data-date={day.date} style={{ border: `${isToday ? 2.5 : 1.5}px solid ${isToday ? C.BLUE : C.FRAME}`, borderRadius: 10, overflow: "hidden", background: "#ffffff", breakInside: "avoid", color: C.INK }}>
+              <div style={{ background: C.BLUE, color: "#ffffff", display: "flex", alignItems: "center", gap: 6, padding: "7px 10px" }}>
+                <div onClick={onDay ? () => onDay(day.date) : undefined} role={onDay ? "button" : undefined} tabIndex={onDay ? 0 : undefined}
+                  onKeyDown={onDay ? (e: KeyboardEvent) => { if (e.key === "Enter") onDay(day.date); } : undefined}
+                  style={{ flex: 1, textAlign: "center", fontWeight: 700, fontSize: 18, cursor: onDay ? "pointer" : undefined }}>
+                  יום {DAY_FULL[dayOf(day.date)]} • {shortDate(day.date)}{isToday ? " · היום" : ""}
+                </div>
+                {dayAction?.(day.date)}
+              </div>
+              {day.closure && <div style={{ padding: 12, background: C.QUIET_BG, fontWeight: 700 }}>{day.closure.reason || "אין פעילות"}</div>}
+              {!day.closure && !day.sessions.length && <div style={{ padding: 12, color: C.SOFT, fontSize: 14 }}>אין פעילות</div>}
+              {rowsOf(day.sessions).map((row, i) => {
+                const labels = row.items.length > 1 ? row.items.filter(s => s.band) : [];
+                const cards = row.items.length > 1 ? row.items.filter(s => !s.band).sort((a, b) => groupRank(a) - groupRank(b) || a.start.localeCompare(b.start)) : [];
+                const one = row.items.length === 1 ? row.items[0] : undefined;
+                const quiet = !!one?.band && !one.duty && !isBreakfast(one);
+                return (
+                  <div key={i} {...(one ? act(one) : {})}
+                    style={{ display: "flex", gap: 10, padding: "7px 10px", borderTop: i || day.closure ? `1px solid ${C.ROW_LINE}` : "none", background: one?.band ? (quiet ? C.QUIET_BG : C.BAND_BG) : cards.length ? C.ROW_BG : "#ffffff", ...(one ? { ...pointer(one), ...picked(one) } : {}) }}>
+                    <div dir="ltr" style={{ width: 86, flexShrink: 0, textAlign: "right", fontWeight: 700, fontSize: 15, color: C.BLUE_INK, lineHeight: 1.5, whiteSpace: "nowrap" }}>{hm(row.start)}–{hm(row.end)}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      {one && item(one, { quiet })}
+                      {labels.map(s => (
+                        <div key={s.id} {...act(s)} style={{ color: C.ROOM, fontSize: 14, lineHeight: 1.5, ...pointer(s) }}>
+                          {s.workshopName}{s.note ? ` (${s.note})` : ""}{roomOf(s.locationId) ? ` · ${roomOf(s.locationId)}` : ""}
+                        </div>
+                      ))}
+                      {cards.length > 0 && (
+                        <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(cards.length, 2)}, minmax(0, 1fr))`, gap: 6, marginTop: labels.length ? 4 : 0 }}>
+                          {cards.map(s => item(s, { mini: true }))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {(team.length > 0 || notes.length > 0 || breakfast.length > 0) && (
+                <div style={{ borderTop: `3px solid ${C.FOOT_LINE}`, background: C.FOOT_BG, padding: "8px 12px", fontSize: 14, lineHeight: 1.6 }}>
+                  {team.length > 0 && <div><span style={{ fontWeight: 800, color: C.STAFF }}>צוות: </span>{team.join(", ")}</div>}
+                  {notes.map((t, i) => <div key={i}>{t}</div>)}
+                  {breakfast.length > 0 && <div>{dutyText(breakfast)}</div>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** The board's heading: "לו״ז …" and the week, with the colour key. */
+export function BoardHeading({ title, sub }: { title: string; sub: string }) {
+  return (
+    <div style={{ padding: "0 4px 12px" }}>
+      <div style={{ fontSize: 26, fontWeight: 800, color: C.BLUE_INK, lineHeight: 1.2 }}>לו״ז {title}</div>
+      <div style={{ fontSize: 14, color: C.SOFT, marginTop: 4 }}>
+        {sub} · <span style={{ color: C.STAFF }}>צוות</span> · <span style={{ color: C.ROOM }}>מרחב</span>
+      </div>
+    </div>
+  );
+}

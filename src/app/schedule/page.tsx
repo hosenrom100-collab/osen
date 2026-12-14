@@ -19,6 +19,7 @@ import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendance
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { SeriesDays } from "@/components/workshops/SeriesDays";
 import { Column, DayAgenda, DragApi, Row, TimeGrid } from "@/components/workshops/WeekView";
+import { ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 import { clashesAt, findConflicts } from "@/lib/workshops/conflicts";
 import { notifyStaff, Refs } from "@/lib/workshops/data";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
@@ -60,6 +61,10 @@ const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "
 const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["group", "קבוצה"], ["workshop", "סדנה"]];
 const VIEWS: [View, string][] = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
 const ZOOMS: [number, string][] = [[0, "לגובה המסך"], [60, "צפוף"], [96, "מרווח"]];
+// "board": the לוז — a card per day, parallel activities side by side (the default, on every screen).
+// "grid": the hour grid, for dragging activities around.
+type Layout = "board" | "grid";
+const LAYOUTS: [Layout, string][] = [["board", "לוז"], ["grid", "רשת שעות"]];
 
 export default function SchedulePage() {
   const { user, isManager, role, roles } = useAuth();
@@ -100,6 +105,8 @@ export default function SchedulePage() {
   // 0 = fit the day to the screen height (the default). A new key, so everyone starts from the fitted view.
   const [hourPx, setHourPx] = useState<number>(() => readSaved<number>("hourFit", 0));
   useEffect(() => save("hourFit", hourPx), [hourPx]);
+  const [layout, setLayout] = useState<Layout>(() => readSaved<Layout>("layout", "board"));
+  useEffect(() => save("layout", layout), [layout]);
   // Cancelled sessions are hidden by default (as declined events are in Google Calendar), so live ones get the room.
   const [showCancelled, setShowCancelled] = useState<boolean>(() => readSaved<boolean>("showCancelled", false));
   useEffect(() => save("showCancelled", showCancelled), [showCancelled]);
@@ -566,6 +573,17 @@ export default function SchedulePage() {
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
                   <ul className="absolute inset-x-3 md:inset-x-auto md:left-0 top-full mt-1 z-50 md:w-60 bg-white border border-[var(--border)] rounded-xl md:rounded-md shadow-lg py-1 text-sm max-h-[calc(100dvh-9rem)] overflow-y-auto">
+                    {view !== "month" && <>
+                      <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">סידור</li>
+                      <li className="flex gap-1 px-3 pb-1.5">
+                        {LAYOUTS.map(([k, l]) => (
+                          <button key={k} aria-pressed={layout === k} onClick={() => { setLayout(k); setMenuOpen(false); }}
+                            className={`flex-1 h-7 rounded border text-xs ${layout === k ? "border-[var(--accent)] font-bold text-[var(--accent)]" : "border-[var(--border)] hover:bg-[var(--foreground)]/5"}`}>{l}</button>
+                        ))}
+                      </li>
+                      <li className="border-t border-[var(--border)] my-1" />
+                    </>}
+                    {(layout === "grid" || view === "month") && <>
                     <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">צבע לפי</li>
                     {COLOR_BY.map(([k, l]) => (
                       <li key={k}><button aria-pressed={colorBy === k} className={`w-full text-right px-3 py-1.5 hover:bg-[var(--foreground)]/5 ${colorBy === k ? "font-bold text-[var(--accent)]" : ""}`} onClick={() => { setColorBy(k); setFocus(null); setMenuOpen(false); }}>{l}</button></li>
@@ -578,6 +596,7 @@ export default function SchedulePage() {
                           className={`flex-1 h-7 rounded border text-xs ${hourPx === px ? "border-[var(--accent)] font-bold text-[var(--accent)]" : "border-[var(--border)] hover:bg-[var(--foreground)]/5"}`}>{l}</button>
                       ))}
                     </li>
+                    </>}
                     <li><label className="flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:bg-[var(--foreground)]/5">
                       <input type="checkbox" checked={showCancelled} onChange={e => setShowCancelled(e.target.checked)} className="accent-[var(--accent)]" />
                       הצגת מפגשים שבוטלו{!showCancelled && cancelledCount ? <span className="ms-auto text-xs text-[var(--foreground)]/50 tabular-nums">{cancelledCount}</span> : null}
@@ -610,7 +629,7 @@ export default function SchedulePage() {
           </div>
         </header>
 
-        {(legend.length > 1 && colorBy !== "workshop" || groupKey.length > 1) && (
+        {(layout === "grid" || view === "month") && (legend.length > 1 && colorBy !== "workshop" || groupKey.length > 1) && (
           <div className="no-print px-3 md:px-4 pt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="מקרא">
             {/* Several groups on screen: the strip along the top of each card is its group; clicking one shows only that group. */}
             {groupKey.length > 1 && (
@@ -658,6 +677,24 @@ export default function SchedulePage() {
               ? <>אין תוכניות פעילות. {isManager && <Link href="/admin/programs" className="underline">הגדר תוכנית</Link>}</>
               : "אין מפגשים בשבוע זה."}
           </p>
+        ) : layout === "board" ? (
+          <div className="px-3 md:px-4 pt-3 pb-6">
+            <ScheduleBoard scroll today={today} staff={refs.staff} locations={refs.locations} selectedId={editing?.session?.id}
+              groupOrder={refs.groups.map(g => g.id)}
+              days={(view === "week" ? days.map(d => dates[d]) : [selectedDay]).map(date => {
+                const reason = closedFor(onlyProgram ?? null, date);
+                // A search hides what does not match (the board has no faded state).
+                const list = sessions.filter(s => s.date === date && (view === "week" || rows.some(r => r.match(s))) && (needle === "" || matches(s)));
+                return { date, sessions: list, closure: reason ? { reason } : null, notes: [instructorsNote(date) || ""] };
+              }).filter(d => view === "day" || d.sessions.length || d.closure)}
+              empty={needle ? "לא נמצאו פעילויות." : view === "week" ? "אין פעילות מתוכננת בשבוע זה." : "אין פעילות מתוכננת ליום זה."}
+              onOpen={s => common.onOpen(s)}
+              onDay={view === "week" ? d => { jumpTo(parseISO(d)); setView("day"); } : undefined}
+              dayAction={isManager ? d => (
+                <button onClick={() => setCreating({ date: d, programId: onlyProgram })} aria-label={`אירוע חדש ב-${shortDate(d)}`} title="אירוע חדש"
+                  className="no-print w-7 h-7 flex items-center justify-center rounded-md hover:bg-white/15"><Plus className="w-4 h-4" /></button>
+              ) : undefined} />
+          </div>
         ) : (
           <div className="md:px-4 md:pt-3 md:pb-6">
             <TimeGrid {...common} hourPx={hourPx} columns={columns} mode={mode} groupName={groupName} laneMin={view === "day" ? 8.5 : 6.5} drag={dragApi} corner={view === "week" ? `שבוע ${getWeek(weekStart, { weekStartsOn: 0 })}` : undefined} />
