@@ -7,7 +7,6 @@ import { CalendarDays, ChevronLeft, ChevronRight, Copy, Download, Printer, Send 
 import { MiniCalendar } from "@/components/workshops/MiniCalendar";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { PageSkeleton } from "@/components/ui/Skeleton";
-import { groupHue, hueStyle } from "@/lib/workshops/colors";
 import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { dayOf, shortDate, toISO, weekDates, weekStartOf } from "@/lib/workshops/dates";
 import { DAY_FULL, Session, staffChangeLabel } from "@/lib/workshops/types";
@@ -41,7 +40,7 @@ export default function DaySharePage() {
   const [date, setDate] = useState(() => readParam("date") || toISO(new Date()));
   const [programId, setProgramId] = useState(() => readParam("program"));
   const [groupId, setGroupId] = useState(() => readParam("group"));
-  const [withNames, setWithNames] = useState(true);
+  const [withNames, setWithNames] = useState(false);
   const [withStaffEvents, setWithStaffEvents] = useState(false); // team-only events stay out of what is shared with participants
   const [range, setRange] = useState<"day" | "week">(() => (readParam("range") === "week" ? "week" : "day"));
   const [calOpen, setCalOpen] = useState(false);
@@ -183,17 +182,16 @@ export default function DaySharePage() {
     const ch = changeText(s);
     const room = roomOf(s.locationId);
     const staff = s.fixedBlock ? "" : staffNames(s).join(" + ");
-    const g = !group && s.groupIds.length === 1 && !s.band ? refs?.groups.find(x => x.id === s.groupIds[0]) : undefined;
-    const gInk = g && refs ? hueStyle(groupHue(g.id, refs.groups, refs.programs) ?? 0).ink : SOFT;
     const own = withNames ? ownNames(s) : [];
-    const badge = ch && <span style={{ marginInlineStart: 6, fontSize: 11, fontWeight: 700, padding: "0 6px", borderRadius: 5, background: cancelled ? "#fde2e2" : "#fff0c2", color: cancelled ? "#b42318" : "#8a5a00", whiteSpace: "nowrap" }}>{ch}</span>;
+    // Only a cancellation is marked; other changes already show in the time, staff or space.
+    const badge = cancelled && <span style={{ marginInlineStart: 6, fontSize: 11, fontWeight: 700, padding: "0 6px", borderRadius: 5, background: cancelled ? "#fde2e2" : "#fff0c2", color: cancelled ? "#b42318" : "#8a5a00", whiteSpace: "nowrap" }}>{ch}</span>;
     const name = <span style={{ textDecoration: cancelled ? "line-through" : "none" }}>{s.workshopName}</span>;
     if (mini) {
       return (
         <div key={s.id} style={{ background: "#ffffff", border: `1px solid ${MINI_LINE}`, borderRadius: 7, padding: "4px 8px 6px", fontSize: 13, lineHeight: 1.4, opacity: cancelled ? 0.6 : 1, minWidth: 0 }}>
-          <div dir="ltr" style={{ fontSize: 11, color: SOFT, textAlign: "left" }}>{hm(s.start)}–{hm(s.end)}</div>
-          <div style={{ fontWeight: 800, fontSize: 14 }}>{name}{badge}</div>
-          {g && <div style={{ fontSize: 11, fontWeight: 700, color: gInk }}>{g.name}</div>}
+          {/* A small card has no room for a tag: a cancelled one is struck through and faded. */}
+          <div dir="ltr" style={{ fontSize: 11, color: SOFT, textAlign: "left", whiteSpace: "nowrap" }}>{hm(s.start)}–{hm(s.end)}</div>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>{name}</div>
           {staff && <div style={{ color: STAFF_C }}>{staff}</div>}
           {room && <div style={{ color: ROOM_C }}>{room}</div>}
           {s.note && <div style={{ color: SOFT }}>{s.note}</div>}
@@ -205,14 +203,12 @@ export default function DaySharePage() {
       <div style={{ lineHeight: 1.5, opacity: cancelled ? 0.6 : 1 }}>
         <span style={{ fontWeight: quiet ? 500 : 800, fontSize: 15, color: quiet ? SOFT : INK }}>{name}</span>
         {s.note && <span style={{ color: ROOM_C, fontSize: 14 }}> ({s.note})</span>}
-        {g && <span style={{ fontSize: 12, fontWeight: 700, color: gInk }}> · {g.name}</span>}
         {badge}
         {(staff || room) && (
           <div style={{ fontSize: 14 }}>
             {staff && <span style={{ color: STAFF_C }}>{staff}</span>}{staff && room ? <span style={{ color: SOFT }}> · </span> : null}{room && <span style={{ color: ROOM_C }}>{room}</span>}
           </div>
         )}
-        {s.duty && <div style={{ fontSize: 14, fontWeight: 600 }}>{dutyText(s.duty)}</div>}
         {own.length > 0 && <div style={{ fontSize: 13, marginTop: 2 }}><span style={{ fontWeight: 700 }}>משתתפים ({own.length}): </span>{own.join(", ")}</div>}
       </div>
     );
@@ -280,6 +276,7 @@ export default function DaySharePage() {
                 style={{ "--cols": `repeat(${byDay.length}, minmax(0, 1fr))` } as React.CSSProperties}>
                 {byDay.map(day => {
                   const shown = day.list.filter(s => withStaffEvents || s.audience !== "staff");
+                  const breakfast = [...new Set(shown.flatMap(s => s.duty || []))];
                   const team = [...new Set(shown.filter(s => s.kind !== "cancelled" && !s.fixedBlock).flatMap(s => staffNames(s)))];
                   const duty = !day.closure ? instructorsOf(day.date) : undefined;
                   return (
@@ -302,7 +299,6 @@ export default function DaySharePage() {
                               {labels.map(s => (
                                 <div key={s.id} style={{ color: ROOM_C, fontSize: 14, lineHeight: 1.5 }}>
                                   {s.workshopName}{s.note ? ` (${s.note})` : ""}{roomOf(s.locationId) ? ` · ${roomOf(s.locationId)}` : ""}
-                                  {s.duty && <div style={{ color: INK, fontWeight: 600 }}>{dutyText(s.duty)}</div>}
                                 </div>
                               ))}
                               {cards.length > 0 && (
@@ -314,10 +310,11 @@ export default function DaySharePage() {
                           </div>
                         );
                       })}
-                      {(team.length > 0 || duty) && (
+                      {(team.length > 0 || duty || breakfast.length > 0) && (
                         <div style={{ borderTop: `3px solid ${FOOT_LINE}`, background: FOOT_BG, padding: "8px 12px", fontSize: 14, lineHeight: 1.6 }}>
                           {team.length > 0 && <div><span style={{ fontWeight: 800, color: STAFF_C }}>צוות: </span>{team.join(", ")}</div>}
-                          {duty && <div style={{ fontWeight: 600 }}>{duty}</div>}
+                          {duty && <div>{duty}</div>}
+                          {breakfast.length > 0 && <div>{dutyText(breakfast)}</div>}
                         </div>
                       )}
                     </div>
