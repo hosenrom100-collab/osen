@@ -18,7 +18,7 @@ import { SessionEditor } from "@/components/workshops/SessionEditor";
 import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendanceSheet";
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { SeriesDays } from "@/components/workshops/SeriesDays";
-import { BoardHeading, ScheduleBoard } from "@/components/workshops/ScheduleBoard";
+import { BOARD, BoardHeading, ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 import { clashesAt, findConflicts } from "@/lib/workshops/conflicts";
 import { notifyStaff, Refs } from "@/lib/workshops/data";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
@@ -84,6 +84,7 @@ export default function SchedulePage() {
     const saved = readSaved<string[] | null>("programs", null); if (saved) return saved;
     const p = homePref().programId; return p ? [p] : [];
   });
+  const groupsNeverChosen = useRef<boolean>(readSaved<string[] | null>("groups", null) === null && !fromUrl("group"));
   const [groupSel, setGroupSel] = useState<string[]>(() => {
     const u = fromUrl("group"); if (u) return [u];
     if (fromUrl("program")) return [];
@@ -194,9 +195,25 @@ export default function SchedulePage() {
     () => (refs && programSel.length === 1 ? refs.groups.filter(g => programSel.includes(g.programId)).map(g => ({ id: g.id, label: g.name })) : []),
     [refs, programSel]
   );
-  const setPrograms = (ids: string[]) => { setProgramSel(ids); setGroupSel([]); };
+  // A program with several groups opens on one group (the person's own, else the first); "כל הקבוצות" is a choice, not the default.
+  const firstGroupOf = (programId: string) => {
+    const gs = refs?.groups.filter(g => g.programId === programId) || [];
+    if (gs.length < 2) return [];
+    const mine = refs?.staff.find(p => p.id === user?.uid)?.groupIds || [];
+    return [(gs.find(g => mine.includes(g.id)) || gs[0]).id];
+  };
+  const setPrograms = (ids: string[]) => { setProgramSel(ids); setGroupSel(ids.length === 1 ? firstGroupOf(ids[0]) : []); };
   const onlyProgram = programSel.length === 1 ? programSel[0] : undefined; // groups and program-wide actions only make sense for one program
-  const pickGroup = (id: string) => setGroupSel(id ? [id] : []);
+  const pickGroup = (id: string) => { groupsNeverChosen.current = false; setGroupSel(id ? [id] : []); };
+  // Groups never chosen in this browser and one program on screen: start on one of its groups, not all of them.
+  useEffect(() => {
+    if (!refs || !groupsNeverChosen.current || programSel.length !== 1) return;
+    groupsNeverChosen.current = false;
+    const gs = refs.groups.filter(g => g.programId === programSel[0]);
+    const mine = refs.staff.find(p => p.id === user?.uid)?.groupIds || [];
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a one-time default once the program and groups are known
+    if (gs.length > 1) setGroupSel(sel => (sel.length ? sel : [(gs.find(g => mine.includes(g.id)) || gs[0]).id]));
+  }, [refs, programSel, user]);
   const warnings = useMemo(() => refs ? findConflicts(all, refs.programs, absences, nameOf, id => roomOf(id) || "המרחב") : new Map<string, string[]>(), [all, refs, absences, nameOf, roomOf]);
 
   const closedFor = useCallback((programId: string | null, date: string) => {
@@ -424,13 +441,6 @@ export default function SchedulePage() {
                   className={`px-2.5 h-8 text-sm ${mode === k ? "bg-[var(--cal-ink)] text-white font-bold" : "text-[var(--foreground)]/70 hover:bg-[var(--foreground)]/5"}`}>{l.replace("לפי ", "")}</button>
               ))}
             </div>
-            {groupOptions.length > 1 && (
-              <select value={groupSel[0] || ""} onChange={e => pickGroup(e.target.value)} aria-label="קבוצה"
-                className="hidden md:block text-sm bg-transparent border border-[var(--cal-frame)] rounded-lg px-2.5 h-8 max-w-[10rem] focus:border-[var(--accent)] outline-none">
-                <option value="">כל הקבוצות</option>
-                {groupOptions.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
-              </select>
-            )}
 
             {/* 2. When: one control, steps by week or by day. */}
             <div className="flex items-center mx-auto">
@@ -511,6 +521,19 @@ export default function SchedulePage() {
             </div>
           </div>
         </header>
+
+        {groupOptions.length > 1 && (
+          <div className="no-print px-3 md:px-4 pt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="קבוצה">
+            {[...groupOptions, { id: "", label: "כל הקבוצות" }].map(g => {
+              const on = (groupSel[0] || "") === g.id;
+              return (
+                <button key={g.id || "all"} onClick={() => pickGroup(g.id)} aria-pressed={on}
+                  className={`px-3 h-8 rounded-full text-sm border ${on ? "font-bold text-white" : "text-[var(--foreground)]/75 hover:bg-[var(--foreground)]/5"}`}
+                  style={on ? { background: BOARD.BLUE, borderColor: BOARD.BLUE } : { borderColor: BOARD.FRAME }}>{g.label}</button>
+              );
+            })}
+          </div>
+        )}
 
         {weekChanges.length > 0 && (
           <div className="no-print px-3 md:px-4 pt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
