@@ -4,6 +4,7 @@ import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react"
 import { DAY_FULL, Session } from "@/lib/workshops/types";
 import { dayOf, shortDate } from "@/lib/workshops/dates";
 import { dutyText, isBreakfast } from "@/lib/workshops/duties";
+import { hm, rowsOf } from "@/lib/workshops/boardRows";
 
 // The לוז board: a blue-framed card per day, a time column, parallel items as small cards side by side,
 // staff in red-brown, spaces in green, the day's team in a footer. Kept deliberately plain.
@@ -14,21 +15,6 @@ export const BOARD = {
   FOOT_BG: "#fff7ed", FOOT_LINE: "#fdba74", PICK: "#2563eb",
 };
 const C = BOARD;
-
-/** "09:15" → "9:15" */
-export const hm = (t: string) => t.replace(/^0/, "");
-
-// Items that overlap in time share one row; their cards sit side by side in it.
-type Row = { start: string; end: string; items: Session[] };
-export function rowsOf(list: Session[]): Row[] {
-  const rows: Row[] = [];
-  for (const s of [...list].sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end))) {
-    const last = rows[rows.length - 1];
-    if (last && s.start < last.end) { last.items.push(s); if (s.end > last.end) last.end = s.end; }
-    else rows.push({ start: s.start, end: s.end, items: [s] });
-  }
-  return rows;
-}
 
 export interface BoardDay {
   date: string;
@@ -48,6 +34,8 @@ interface Props {
   namesOf?: (s: Session) => string[];
   /** Makes items clickable (the calendar opens the activity). */
   onOpen?: (s: Session, e: MouseEvent | KeyboardEvent) => void;
+  /** The item under the pointer (the calendar copies it with Ctrl+C). */
+  onHover?: (s: Session | null) => void;
   /** Which items open (default: all, when onOpen is given). */
   canOpen?: (s: Session) => boolean;
   selectedId?: string | null;
@@ -62,7 +50,7 @@ interface Props {
   empty?: string;
 }
 
-export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf, onOpen, canOpen = () => true, selectedId, today, onDay, dayAction, scroll, empty = "אין פעילות מתוכננת." }: Props) {
+export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf, onOpen, onHover, canOpen = () => true, selectedId, today, onDay, dayAction, scroll, empty = "אין פעילות מתוכננת." }: Props) {
   const roomOf = (id?: string) => (id ? locations.find(l => l.id === id)?.name || "" : "");
   const staffNames = (s: Session) => s.staffIds.map(id => staff.find(p => p.id === id)?.name || "").filter(Boolean).map(n => n.split(" ")[0]);
   const groupRank = (s: Session) => (s.groupIds.length === 1 ? groupOrder.indexOf(s.groupIds[0]) : -1);
@@ -72,7 +60,11 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
   }
 
   // Click/keyboard props for an item when the board is interactive.
-  const act = (s: Session) => onOpen && canOpen(s) ? {
+  const act = (s: Session) => ({
+    ...(onHover ? { onMouseEnter: () => onHover(s), onMouseLeave: () => onHover(null) } : {}),
+    ...actOpen(s),
+  });
+  const actOpen = (s: Session) => onOpen && canOpen(s) ? {
     role: "button", tabIndex: 0, "aria-label": `${s.workshopName} ${hm(s.start)}–${hm(s.end)}`,
     onClick: (e: MouseEvent) => { e.stopPropagation(); onOpen(s, e); },
     onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(s, e); } },

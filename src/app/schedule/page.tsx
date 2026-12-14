@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase/config";
-import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where, writeBatch } from "firebase/firestore";
 import { ChevronLeft, ChevronRight, MoreHorizontal, Plus, Search } from "lucide-react";
 import { MiniCalendar } from "@/components/workshops/MiniCalendar";
 import { ProgramScheduleSettings } from "@/components/workshops/ProgramScheduleSettings";
 import { DayShiftDialog } from "@/components/workshops/DayShiftDialog";
-import { addDays, format, getWeek, parseISO } from "date-fns";
+import { addDays, format, parseISO } from "date-fns";
 import { he } from "date-fns/locale";
 import Link from "next/link";
 import { PageSkeleton } from "@/components/ui/Skeleton";
@@ -18,7 +18,6 @@ import { SessionEditor } from "@/components/workshops/SessionEditor";
 import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendanceSheet";
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { SeriesDays } from "@/components/workshops/SeriesDays";
-import { Column, DayAgenda, DragApi, Row, TimeGrid } from "@/components/workshops/WeekView";
 import { ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 import { clashesAt, findConflicts } from "@/lib/workshops/conflicts";
 import { notifyStaff, Refs } from "@/lib/workshops/data";
@@ -27,7 +26,6 @@ import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { transferTargets } from "@/lib/workshops/transferCore";
 import { ColorBy, groupHue, hueStyle, programHue, programShort, sessionHue } from "@/lib/workshops/colors";
 import { typeById } from "@/lib/workshops/activityTypes";
-import { moveSession } from "@/lib/workshops/moveSession";
 import { ActivityTypesDialog } from "@/components/workshops/ActivityTypesDialog";
 import { CopyScheduleDialog } from "@/components/workshops/CopyScheduleDialog";
 import { EventPrefill, NewEventDialog } from "@/components/workshops/NewEventDialog";
@@ -56,15 +54,12 @@ const homePref = (): { programId?: string; groupId?: string } => {
 const save = (key: string, value: unknown) => { try { localStorage.setItem(`schedule.${key}`, JSON.stringify(value)); } catch { /* ignore */ } };
 
 type Mode = "program" | "staff" | "space";
+// A column of the day view: a program, group, staff member or space, and which sessions belong to it.
+interface Row { id: string; label: string; hue?: number; match: (s: Session) => boolean; closedReason: (date: string) => string | undefined }
 type View = "week" | "day" | "month";
 const MODES: [Mode, string][] = [["program", "לפי תוכנית"], ["staff", "לפי איש צוות"], ["space", "לפי מרחב"]];
 const COLOR_BY: [ColorBy, string][] = [["type", "סוג פעילות"], ["program", "תוכנית"], ["group", "קבוצה"], ["workshop", "סדנה"]];
 const VIEWS: [View, string][] = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
-const ZOOMS: [number, string][] = [[0, "לגובה המסך"], [60, "צפוף"], [96, "מרווח"]];
-// "board": the לוז — a card per day, parallel activities side by side (the default, on every screen).
-// "grid": the hour grid, for dragging activities around.
-type Layout = "board" | "grid";
-const LAYOUTS: [Layout, string][] = [["board", "לוז"], ["grid", "רשת שעות"]];
 
 export default function SchedulePage() {
   const { user, isManager, role, roles } = useAuth();
@@ -101,12 +96,6 @@ export default function SchedulePage() {
   const [focus, setFocus] = useState<string | null>(null);
   const [showTypes, setShowTypes] = useState(false);
   const [creating, setCreating] = useState<{ date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill } | null>(null);
-  // Zoom: the height of an hour on the desktop grid (remembered in this browser).
-  // 0 = fit the day to the screen height (the default). A new key, so everyone starts from the fitted view.
-  const [hourPx, setHourPx] = useState<number>(() => readSaved<number>("hourFit", 0));
-  useEffect(() => save("hourFit", hourPx), [hourPx]);
-  const [layout, setLayout] = useState<Layout>(() => readSaved<Layout>("layout", "board"));
-  useEffect(() => save("layout", layout), [layout]);
   // Cancelled sessions are hidden by default (as declined events are in Google Calendar), so live ones get the room.
   const [showCancelled, setShowCancelled] = useState<boolean>(() => readSaved<boolean>("showCancelled", false));
   useEffect(() => save("showCancelled", showCancelled), [showCancelled]);
@@ -157,7 +146,7 @@ export default function SchedulePage() {
   // Attendance of one session, and who of each session of the week is marked away.
   const [attending, setAttending] = useState<Session | null>(null);
   const canMarkAttendance = canMarkSessionAttendance(role, roles);
-  const { absentOf: absentIn, reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMarkAttendance);
+  const { reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMarkAttendance);
   const [showChanges, setShowChanges] = useState(false);
   const [showClosures, setShowClosures] = useState(false);
   const [series, setSeries] = useState<{ id?: string } | null>(null);
@@ -273,7 +262,6 @@ export default function SchedulePage() {
     return set.size ? [...set].sort() : [0, 1, 2, 3, 4];
   }, [refs, sessions, shownPrograms, mode]);
 
-  const globalClosure = (d: string) => closedFor(null, d);
 
   // Weekdays the program(s) on screen are active on — what phone navigation steps through.
   const navDays = useMemo(() => {
@@ -388,38 +376,13 @@ export default function SchedulePage() {
   const rangeLabel = view === "month" ? format(parseISO(`${monthKey}-01`), "LLLL yyyy", { locale: he }) : `${format(weekStart, "d.M")} – ${format(addDays(weekStart, 6), "d.M.yyyy")}`; // print title only
   const programOf = (id: string) => refs.programs.find(p => p.id === id);
   const workshopById = new Map(workshops.map(w => [w.id, w]));
-  // Programs with several groups: what is shared by groups, and shared activities that run into a group's own one (rarely meant).
-  const multiGroup = (programId: string) => refs.groups.filter(g => g.programId === programId).length > 1;
-  const jointOf = (s: Session) => !s.fixedBlock && !s.band && multiGroup(s.programId) && s.groupIds.length !== 1;
-  const soft = new Map<string, string[]>();
-  for (const j of sessions) {
-    if (!jointOf(j) || j.kind === "cancelled") continue;
-    for (const o of sessions) {
-      if (o.id === j.id || o.date !== j.date || o.programId !== j.programId || o.groupIds.length !== 1 || o.fixedBlock || o.band || o.kind === "cancelled") continue;
-      if (j.groupIds.length && !j.groupIds.includes(o.groupIds[0])) continue;
-      if (!(o.start < j.end && j.start < o.end)) continue;
-      soft.set(j.id, [...(soft.get(j.id) || []), `חופף לפעילות של ${groupName(o.groupIds[0])}: ${o.workshopName}`]);
-      soft.set(o.id, [...(soft.get(o.id) || []), `חופף לפעילות משותפת: ${j.workshopName}`]);
-    }
-  }
+  // What the month grid and the לוז board share.
   const common = {
-    sessions, warnings, soft, jointOf,
-    groupHue: (id: string) => groupHue(id, refs.groups, refs.programs), nameOf, roomOf, groupsOf, showGroups: programSel.length !== 1,
-    programTag: (s: Session) => (programSel.length !== 1 && !frames ? programShort(programOf(s.programId)) : undefined),
     hueOf: (s: Session) => sessionHue(s, colorBy, types, refs.programs, refs.groups),
-    typeLabel: (s: Session) => (s.activity !== "workshop" && !s.band ? typeById(types, s.activity).label : undefined),
     dim: (s: Session) => (focusKey !== null && legendKey(s) !== focusKey) || (needle !== "" && !matches(s)),
-    peekNames: (s: Session) => (s.fixedBlock || !s.hasParticipants ? [] : firstNames(participantsOf(s, workshopById.get(s.workshopId), patients))),
-    countOf: (s: Session) => {
-      if (s.fixedBlock) return undefined;
-      if (s.audience === "staff") return s.staffIds.length || undefined;
-      if (!s.hasParticipants) return undefined;
-      const n = participantsOf(s, workshopById.get(s.workshopId), patients).length;
-      return n || undefined;
-    },
-    absentOf: (s: Session) => (s.fixedBlock || !s.hasParticipants ? undefined : absentIn(s.changeId, s.date, participantsOf(s, workshopById.get(s.workshopId), patients).map(p => p.id)).length || undefined),
-    // Breakfast opens the day's duty picker, another fixed meal/break its program's schedule settings; everything else opens the session.
+    // Ctrl+C copies the activity under the pointer (managers), Ctrl+V pastes it as a new one.
     onHover: (s: Session | null) => { hovered.current = s; },
+    // Breakfast opens the day's duty picker, another fixed meal/break its program's schedule settings; everything else opens the session.
     onOpen: (s: Session) => (s.fixedBlock ? (isManager && (isBreakfast(s) ? setDutyFor({ programId: s.programId, date: s.date, groupIds: s.groupIds }) : setSettingsFor(s.programId))) : setEditing({ session: s })),
   };
   // Search: names of the session, people, room, groups and participants; what does not match fades.
@@ -443,59 +406,8 @@ export default function SchedulePage() {
     }
     return [...seen.values()];
   })();
-  // Drag a card to move it (sideways = another day), or its bottom edge to change the length. Managers only.
-  const dragApi: DragApi | undefined = isManager ? {
-    can: s => !s.fixedBlock && !!s.changeId && s.kind !== "cancelled" && s.kind !== "moved-away",
-    conflict: (s, to) => {
-      const c = clashesAt({ staffIds: s.staffIds, locationId: s.locationId, ...to, ignoreWorkshopId: s.workshopId, ignoreSessionId: s.id }, all, absences, roomOf);
-      const warn = [...[...c.staff].map(([id, why]) => `${nameOf(id)} ${why}`), ...(c.room ? [c.room] : []), ...(closedFor(s.programId, to.date) ? ["יום ללא פעילות"] : [])];
-      return warn.slice(0, 3).join(" · ") || undefined;
-    },
-    onDrop: async (s, to, copy) => {
-      try {
-        if (copy) {
-          // Ctrl/Alt + drag: a copy at the new place (a one-off session of the same workshop), the original stays.
-          const ref = doc(collection(db, "session_changes"));
-          await setDoc(ref, {
-            workshopId: s.workshopId, slotId: null, originalDate: null, newDate: to.date, newStart: to.start, newEnd: to.end,
-            staffIds: s.staffIds, locationId: s.locationId || "", note: s.note || "", kind: s.activity, title: s.workshopName,
-            dates: [to.date], published: false, updatedAt: serverTimestamp(), updatedBy: user?.uid || null,
-          });
-          setToast({ text: `${s.workshopName} הועתק ל-${to.date !== s.date ? `${shortDate(to.date)} ` : ""}${to.start}–${to.end}`, undo: async () => { await deleteDoc(ref); load(); } });
-          load();
-          return;
-        }
-        const moved = to.date !== s.date || to.start !== s.start || to.end !== s.end;
-        if (!moved) return;
-        const undo = await moveSession(s, to, user?.uid);
-        setToast({ text: `${s.workshopName} עודכן ל-${to.date !== s.date ? `${shortDate(to.date)} ` : ""}${to.start}–${to.end}`, undo: async () => { await undo?.(); load(); } });
-        load();
-      } catch { setToast({ text: "השינוי לא נשמר. נסה שוב." }); }
-    },
-  } : undefined;
-  const addFor = (date: string, programId?: string) => (isManager && mode === "program" ? (start?: string, end?: string) => setCreating({ date, programId, start, end }) : undefined);
-  // One program with several groups, all shown: in week view each day splits into a lane per group, as the day view does.
-  const weekLanes = view === "week" && mode === "program" && onlyProgram && !groupSel[0]
-    ? refs.groups.filter(g => g.programId === onlyProgram).map(g => ({ id: g.id, label: g.name, hue: groupHue(g.id, refs.groups, refs.programs) }))
-    : [];
-  // The day's duty instructor: under a program's column header, and above the mobile agenda for every program on screen.
-  const instructorSub = (programId: string, date: string) => instructorsLine(refs.programs.filter(p => p.id === programId), date, duties, refs.staff);
+  // The day's duty instructor(s), in each day's footer.
   const instructorsNote = (date: string) => instructorsLine(shownPrograms, date, duties, refs.staff);
-  const columns: Column[] = view === "week"
-    ? days.map(d => {
-        const date = dates[d];
-        const sub = closedFor(onlyProgram || null, date) || (onlyProgram ? instructorSub(onlyProgram, date) : undefined);
-        return {
-          id: date, date, today: date === today, sessions: sessions.filter(s => s.date === date), lanes: weekLanes.length > 1 ? weekLanes : undefined,
-          header: <span className="flex flex-col items-center leading-none" aria-label={`יום ${DAY_FULL[dayOf(date)]} ${shortDate(date)}`}><span className="text-xs font-medium text-[var(--cal-muted)]">{DAY_FULL[dayOf(date)]}</span><span className={`mt-1 inline-flex items-center justify-center min-w-8 h-8 px-1 rounded-full text-xl font-bold tabular-nums ${date === today ? "bg-[var(--accent)] text-white" : ""}`}>{format(new Date(`${date}T12:00:00`), "d")}</span><span className="mt-0.5 text-[11px] text-[var(--cal-faint)] tabular-nums">{format(new Date(`${date}T12:00:00`), "MMM", { locale: he })}</span></span>,
-          sub, onAdd: addFor(date, onlyProgram), onHeader: () => { jumpTo(parseISO(date)); setView("day"); },
-        };
-      })
-    : rows.map(row => ({
-        id: row.id, hue: row.hue, sessions: sessions.filter(s => s.date === selectedDay && row.match(s)),
-        today: selectedDay === today, header: <span className="block truncate text-sm font-bold pb-0.5" title={row.label}>{row.label}</span>,
-        sub: row.closedReason(selectedDay) || (mode === "program" ? instructorSub(row.id.split(":")[0], selectedDay) : undefined), onAdd: addFor(selectedDay, row.id.split(":")[0]),
-      }));
   const currentProgram = onlyProgram ? programOf(onlyProgram) : undefined;
   const dayLabel = `${DAY_FULL[dayOf(selectedDay)]} ${shortDate(selectedDay)}`;
   const dayUrl = `/schedule/day?date=${selectedDay}${onlyProgram ? `&program=${onlyProgram}` : ""}${groupSel[0] ? `&group=${groupSel[0]}` : ""}`;
@@ -573,29 +485,11 @@ export default function SchedulePage() {
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
                   <ul className="absolute inset-x-3 md:inset-x-auto md:left-0 top-full mt-1 z-50 md:w-60 bg-white border border-[var(--border)] rounded-xl md:rounded-md shadow-lg py-1 text-sm max-h-[calc(100dvh-9rem)] overflow-y-auto">
-                    {view !== "month" && <>
-                      <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">סידור</li>
-                      <li className="flex gap-1 px-3 pb-1.5">
-                        {LAYOUTS.map(([k, l]) => (
-                          <button key={k} aria-pressed={layout === k} onClick={() => { setLayout(k); setMenuOpen(false); }}
-                            className={`flex-1 h-7 rounded border text-xs ${layout === k ? "border-[var(--accent)] font-bold text-[var(--accent)]" : "border-[var(--border)] hover:bg-[var(--foreground)]/5"}`}>{l}</button>
-                        ))}
-                      </li>
-                      <li className="border-t border-[var(--border)] my-1" />
-                    </>}
-                    {(layout === "grid" || view === "month") && <>
+                    {view === "month" && <>
                     <li className="px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">צבע לפי</li>
                     {COLOR_BY.map(([k, l]) => (
                       <li key={k}><button aria-pressed={colorBy === k} className={`w-full text-right px-3 py-1.5 hover:bg-[var(--foreground)]/5 ${colorBy === k ? "font-bold text-[var(--accent)]" : ""}`} onClick={() => { setColorBy(k); setFocus(null); setMenuOpen(false); }}>{l}</button></li>
                     ))}
-                    <li className="hidden md:block border-t border-[var(--border)] my-1" />
-                    <li className="hidden md:block px-3 pt-1.5 pb-1 text-xs font-bold text-[var(--foreground)]/50">גובה שעה</li>
-                    <li className="hidden md:flex gap-1 px-3 pb-1.5">
-                      {ZOOMS.map(([px, l]) => (
-                        <button key={px} aria-pressed={hourPx === px} onClick={() => setHourPx(px)}
-                          className={`flex-1 h-7 rounded border text-xs ${hourPx === px ? "border-[var(--accent)] font-bold text-[var(--accent)]" : "border-[var(--border)] hover:bg-[var(--foreground)]/5"}`}>{l}</button>
-                      ))}
-                    </li>
                     </>}
                     <li><label className="flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:bg-[var(--foreground)]/5">
                       <input type="checkbox" checked={showCancelled} onChange={e => setShowCancelled(e.target.checked)} className="accent-[var(--accent)]" />
@@ -629,7 +523,7 @@ export default function SchedulePage() {
           </div>
         </header>
 
-        {(layout === "grid" || view === "month") && (legend.length > 1 && colorBy !== "workshop" || groupKey.length > 1) && (
+        {view === "month" && (legend.length > 1 && colorBy !== "workshop" || groupKey.length > 1) && (
           <div className="no-print px-3 md:px-4 pt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="מקרא">
             {/* Several groups on screen: the strip along the top of each card is its group; clicking one shows only that group. */}
             {groupKey.length > 1 && (
@@ -677,7 +571,7 @@ export default function SchedulePage() {
               ? <>אין תוכניות פעילות. {isManager && <Link href="/admin/programs" className="underline">הגדר תוכנית</Link>}</>
               : "אין מפגשים בשבוע זה."}
           </p>
-        ) : layout === "board" ? (
+        ) : (
           <div className="px-3 md:px-4 pt-3 pb-6">
             <ScheduleBoard scroll today={today} staff={refs.staff} locations={refs.locations} selectedId={editing?.session?.id}
               groupOrder={refs.groups.map(g => g.id)}
@@ -688,21 +582,12 @@ export default function SchedulePage() {
                 return { date, sessions: list, closure: reason ? { reason } : null, notes: [instructorsNote(date) || ""] };
               }).filter(d => view === "day" || d.sessions.length || d.closure)}
               empty={needle ? "לא נמצאו פעילויות." : view === "week" ? "אין פעילות מתוכננת בשבוע זה." : "אין פעילות מתוכננת ליום זה."}
-              onOpen={s => common.onOpen(s)}
+              onOpen={s => common.onOpen(s)} onHover={common.onHover}
               onDay={view === "week" ? d => { jumpTo(parseISO(d)); setView("day"); } : undefined}
               dayAction={isManager ? d => (
                 <button onClick={() => setCreating({ date: d, programId: onlyProgram })} aria-label={`אירוע חדש ב-${shortDate(d)}`} title="אירוע חדש"
                   className="no-print w-7 h-7 flex items-center justify-center rounded-md hover:bg-white/15"><Plus className="w-4 h-4" /></button>
               ) : undefined} />
-          </div>
-        ) : (
-          <div className="md:px-4 md:pt-3 md:pb-6">
-            <TimeGrid {...common} hourPx={hourPx} columns={columns} mode={mode} groupName={groupName} laneMin={view === "day" ? 8.5 : 6.5} drag={dragApi} corner={view === "week" ? `שבוע ${getWeek(weekStart, { weekStartsOn: 0 })}` : undefined} />
-            <DayAgenda {...common} dates={dates} days={days} rows={rows} mode={mode} today={today} globalClosure={globalClosure} dayNote={instructorsNote}
-              selected={selectedDay} setSelected={setSelectedDay} canEdit={isManager}
-              groupChips={groupOptions.length > 1 ? groupOptions.map(g => ({ ...g, hue: groupHue(g.id, refs.groups, refs.programs) })) : undefined}
-              groupPicked={groupSel[0] || ""} onPickGroup={pickGroup}
-              onAdd={date => setCreating({ date, programId: onlyProgram })} />
           </div>
         )}
 
@@ -796,7 +681,7 @@ export default function SchedulePage() {
         {showHelp && (
           <Dialog title="קיצורי מקלדת" onClose={() => setShowHelp(false)}>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-              {([["→ / ←", "הקודם / הבא"], ["T", "היום"], ["D / W / M", "תצוגת יום / שבוע / חודש"], ["גרירה על שטח ריק", "אירוע חדש בטווח שנבחר"], ["/", "חיפוש"], ["N", "אירוע חדש"], ["Ctrl+C / Ctrl+V", "העתקת מפגש (מעל כרטיס) והדבקה"], ["Ctrl + גרירה", "העתקה בגרירה"], ["Esc", "סגירה"], ["?", "חלון זה"]] as const).map(([k, v]) => (
+              {([["→ / ←", "הקודם / הבא"], ["T", "היום"], ["D / W / M", "תצוגת יום / שבוע / חודש"], ["/", "חיפוש"], ["N", "אירוע חדש"], ["Ctrl+C / Ctrl+V", "העתקת מפגש (מעל כרטיס) והדבקה"], ["Esc", "סגירה"], ["?", "חלון זה"]] as const).map(([k, v]) => (
                 <div key={k} className="contents"><dt><kbd dir="ltr" className="px-1.5 py-0.5 rounded bg-[var(--btn-soft)] text-xs font-semibold">{k}</kbd></dt><dd>{v}</dd></div>
               ))}
             </dl>
