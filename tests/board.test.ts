@@ -53,3 +53,13 @@ test("colour by group: a group's own hue, shared sessions take the program's", a
   assert.equal(sessionHue(s(["a", "b"]), "group", [], programs, groups), 100);
   assert.notEqual(sessionHue(s(["b"]), "group", [], programs, groups), 100); // a shade of the program's hue, not the same
 });
+
+test("board rows: a break never joins an activity's row and keeps its own times", () => {
+  const brk = { ...s("break", "10:15", "10:30"), band: true } as Session;
+  const rows = rowsOf([s("cook", "10:15", "12:00"), brk, s("talk", "11:00", "12:00"), s("group", "12:00", "13:15")]);
+  assert.deepEqual(rows.map(r => [r.start, r.end, r.items.map(i => i.id).join(",")]), [
+    ["10:15", "12:00", "cook,talk"],
+    ["10:15", "10:30", "break"],
+    ["12:00", "13:15", "group"],
+  ]);
+});

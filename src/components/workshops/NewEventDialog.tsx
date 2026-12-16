@@ -1,16 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { addDays, addMonths, format, parseISO } from "date-fns";
 import { db } from "@/lib/firebase/config";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { addDoc, collection, getDocs, serverTimestamp } from "firebase/firestore";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "./Dialog";
 import { StaffPicker } from "./StaffPicker";
 import { SpaceSelect } from "./SpaceSelect";
 import { Refs } from "@/lib/workshops/data";
-import { ActivityType, pastel } from "@/lib/workshops/activityTypes";
-import { DAY_FULL, Session } from "@/lib/workshops/types";
-import { OPEN_END, addMinutes, dayOf, toISO } from "@/lib/workshops/dates";
+import { ActivityType, pastel, typeById } from "@/lib/workshops/activityTypes";
+import { DAY_FULL, Session, Workshop } from "@/lib/workshops/types";
+import { OPEN_END, addMinutes, dayOf, toISO, toMin } from "@/lib/workshops/dates";
 
 const REPEATS: [number, string][] = [[0, "לא חוזר"], [1, "כל שבוע"], [2, "כל שבועיים"], [3, "כל 3 שבועות"], [4, "כל 4 שבועות"]];
 
@@ -20,11 +20,26 @@ const REPEATS: [number, string][] = [[0, "לא חוזר"], [1, "כל שבוע"],
  */
 export interface EventPrefill { name: string; kind: string; groupIds: string[]; start: string; end: string; locationId?: string; staffIds: string[] }
 
-export function NewEventDialog({ refs, types, initial, existing = [], busyFor, roomBusy, userId, onClose, onSaved, onExisting }: {
+/**
+ * The library (מאגר): every activity ever made, one entry per name and program (the latest one),
+ * so a new event can start from it with its type, groups, staff, room and length already filled in.
+ */
+function libraryOf(list: Workshop[], bandTypes: Set<string>): Workshop[] {
+  const latest = new Map<string, Workshop>();
+  for (const w of list) {
+    if (w.status === "cancelled" || !w.name?.trim() || bandTypes.has(w.kind || "workshop")) continue;
+    const key = `${w.programId}|${w.name.trim()}`;
+    const had = latest.get(key);
+    if (!had || w.startDate > had.startDate) latest.set(key, w);
+  }
+  return [...latest.values()].sort((a, b) => b.startDate.localeCompare(a.startDate));
+}
+
+export function NewEventDialog({ refs, types, initial, existing = [], busyFor, roomBusy, userId, onClose, onSaved }: {
   refs: Refs; types: ActivityType[]; existing?: Session[];
   initial: { date: string; programId?: string; start?: string; end?: string; prefill?: EventPrefill; recurring?: boolean }; // recurring: start as a weekly series (the workshops screen)
   busyFor?: (staffId: string, date: string, start: string, end: string) => string | undefined; roomBusy?: (locationId: string, date: string, start: string, end: string) => string | undefined;
-  userId?: string; onClose: () => void; onSaved: (id: string) => void; onExisting?: () => void;
+  userId?: string; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const pickable = types.filter(t => !t.band && !t.archived);
   const pf = initial.prefill;
@@ -41,6 +56,31 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
   const [until, setUntil] = useState(toISO(addMonths(parseISO(initial.date), 3)));
   const [noEnd, setNoEnd] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [library, setLibrary] = useState<Workshop[]>([]);
+  const [fromLibrary, setFromLibrary] = useState<string | null>(null);
+
+  useEffect(() => {
+    const bands = new Set(types.filter(t => t.band).map(t => t.id));
+    getDocs(collection(db, "workshops"))
+      .then(snap => setLibrary(libraryOf(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Workshop), bands)))
+      .catch(() => setLibrary([]));
+  }, [types]);
+
+  const progName = (id: string) => refs.programs.find(p => p.id === id)?.name || "";
+  const q = name.trim();
+  const suggestions = fromLibrary ? [] : library.filter(w => !q || w.name.includes(q)).filter(w => w.name.trim() !== q || w.programId !== programId).slice(0, 8);
+  // Start from an activity in the library: everything but the date and the start time comes from it.
+  const pickFromLibrary = (w: Workshop) => {
+    const slot = w.slots?.[0];
+    setName(w.name.trim());
+    setKind(w.kind || "workshop");
+    setProgramId(w.programId);
+    setGroupIds(w.groupIds || []);
+    setStaffIds(w.staffIds || []);
+    setLocationId(slot?.locationId || "");
+    if (slot && slot.end > slot.start) setEnd(addMinutes(start, toMin(slot.end) - toMin(slot.start)));
+    setFromLibrary(w.id);
+  };
 
   const type = types.find(t => t.id === kind);
   const staffOnly = type?.audience === "staff";
@@ -78,11 +118,28 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
       footer={<>
         <button onClick={save} disabled={saving || !valid} className={btnPrimary}>{every ? (noEnd ? "צור אירוע חוזר" : `צור ${occurrences} מפגשים`) : "צור אירוע"}</button>
         <button onClick={onClose} className={btnGhost}>ביטול</button>
-        {onExisting && <button onClick={onExisting} className="mr-auto text-sm font-semibold text-[var(--accent-text)] underline">מפגש נוסף בסדנה קיימת</button>}
       </>}>
       <div>
-        <label className={labelCls}>שם האירוע</label>
-        <input autoFocus className={fieldCls} value={name} placeholder={staffOnly ? "ישיבת צוות שבועית, הדרכת עו״סים…" : "שם הפעילות"} onChange={e => setName(e.target.value)} />
+        <label className={labelCls}>שם הפעילות</label>
+        <input autoFocus className={fieldCls} value={name} placeholder="הקלידו שם, או בחרו מהמאגר למטה" onChange={e => { setName(e.target.value); setFromLibrary(null); }} />
+        {fromLibrary && <p className="text-xs text-[var(--foreground)]/55 mt-1.5">מולא מהמאגר: סוג, קבוצות, מעבירים, מרחב ומשך. נשאר לבחור תאריך ושעה.</p>}
+        {suggestions.length > 0 && (
+          <div className="mt-2">
+            <div className="text-xs font-semibold text-[var(--foreground)]/55 mb-1">{q ? "מהמאגר" : "מהמאגר · אחרונות"}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {suggestions.map(w => {
+                const c = pastel(typeById(types, w.kind).hue);
+                return (
+                  <button key={w.id} type="button" onClick={() => pickFromLibrary(w)}
+                    className="px-2.5 py-1 rounded-full text-[13px] font-medium border border-s-[3px] hover:font-bold"
+                    style={{ backgroundColor: c.fill, color: c.ink, borderColor: c.soft, borderInlineStartColor: c.bar }}>
+                    {w.name.trim()}{refs.programs.length > 1 ? <span className="opacity-60"> · {progName(w.programId)}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div>

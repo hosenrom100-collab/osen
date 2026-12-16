@@ -687,8 +687,7 @@ export default function SchedulePage() {
             busyFor={(id, date, start, end) => clashesAt({ staffIds: [id], date, start, end }, all, absences, roomOf).staff.get(id)}
             roomBusy={(loc, date, start, end) => clashesAt({ staffIds: [], locationId: loc, date, start, end }, all, absences, roomOf).room}
             userId={user?.uid} onClose={() => setCreating(null)}
-            onSaved={() => { setCreating(null); load(); }}
-            onExisting={() => { setEditing({ session: null, extra: creating }); setCreating(null); }} />
+            onSaved={() => { setCreating(null); load(); }} />
         )}
         {showTypes && <ActivityTypesDialog types={types} programs={refs.programs} onClose={() => setShowTypes(false)} onSaved={() => { setShowTypes(false); load(); }} />}
         {showClosures && <ClosuresDialog dates={dates} refs={refs} onClose={() => setShowClosures(false)} onChanged={load} />}

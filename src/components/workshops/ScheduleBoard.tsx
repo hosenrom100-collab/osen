@@ -143,23 +143,19 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
               {day.closure && <div style={{ padding: 12, background: C.QUIET_BG, fontWeight: 700 }}>{day.closure.reason || "אין פעילות"}</div>}
               {!day.closure && !day.sessions.length && <div style={{ padding: 12, color: C.SOFT, fontSize: 14 }}>אין פעילות</div>}
               {rowsOf(day.sessions).map((row, i) => {
-                const labels = row.items.length > 1 ? row.items.filter(s => s.band) : [];
-                const cards = row.items.length > 1 ? row.items.filter(s => !s.band).sort((a, b) => groupRank(a) - groupRank(b) || a.start.localeCompare(b.start)) : [];
                 const one = row.items.length === 1 ? row.items[0] : undefined;
+                const cards = one ? [] : [...row.items].sort((a, b) => groupRank(a) - groupRank(b) || a.start.localeCompare(b.start));
                 const quiet = !!one?.band && !one.duty && !isBreakfast(one);
+                // A meal / break / transport comes from the program's schedule settings, not from the activities.
+                const fixedHint = one?.fixedBlock ? `${one.workshopName}: קבוע בהגדרות הלוז של התוכנית${onOpen && canOpen(one) ? " · לחיצה לעריכה" : ""}` : undefined;
                 return (
-                  <div key={i} {...(one ? act(one) : {})}
+                  <div key={i} {...(one ? act(one) : {})} title={fixedHint}
                     style={{ display: "flex", gap: 10, padding: "7px 10px", borderTop: i || day.closure ? `1px solid ${C.ROW_LINE}` : "none", background: one?.band ? (quiet ? C.QUIET_BG : C.BAND_BG) : cards.length ? C.ROW_BG : "#ffffff", ...(one ? { ...pointer(one), ...picked(one) } : {}) }}>
                     <div dir="ltr" className="lz-time" style={{ width: 86, flexShrink: 0, textAlign: "right", fontWeight: 700, fontSize: 15, color: C.BLUE_INK, lineHeight: 1.5, whiteSpace: "nowrap" }}>{hm(row.start)}–{hm(row.end)}</div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       {one && item(one, { quiet })}
-                      {labels.map(s => (
-                        <div key={s.id} {...act(s)} style={{ color: C.ROOM, fontSize: 14, lineHeight: 1.5, ...pointer(s) }}>
-                          {s.workshopName}{s.note ? ` (${s.note})` : ""}{roomOf(s.locationId) ? ` · ${roomOf(s.locationId)}` : ""}
-                        </div>
-                      ))}
                       {cards.length > 0 && (
-                        <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(cards.length, 2)}, minmax(0, 1fr))`, gap: 6, marginTop: labels.length ? 4 : 0 }}>
+                        <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(cards.length, 2)}, minmax(0, 1fr))`, gap: 6 }}>
                           {cards.map(s => item(s, { mini: true }))}
                         </div>
                       )}
