@@ -27,6 +27,7 @@ const CATEGORIES = [
     modules: [
       { title: "משתתפים",         desc: "מאגר משתתפים",             icon: Users,         path: "/patients",                color: "text-teal-500 bg-teal-500/10",      roles: ["admin","manager","instructor","social_worker","logistics"] },
       { title: "נוכחות משתתפים",  desc: "סימון נוכחות יומית",         icon: ClipboardList, path: "/admin/patient-attendance",  color: "text-emerald-500 bg-emerald-500/10",roles: ["admin","manager","instructor","employee","social_worker","logistics"] },
+      { title: "דוח נוכחות",      desc: "מגמות, רצפי היעדרות וממצאים טיפוליים", icon: ClipboardList, path: "/reports/attendance", color: "text-rose-500 bg-rose-500/10", roles: ["admin","manager","instructor","social_worker"] },
       { title: "מעקב תקופות שהות", desc: "הארכות ותוכניות שיקום",      icon: Calendar,      path: "/patients/tracking",        color: "text-teal-500 bg-teal-500/10",      roles: ["admin","manager","social_worker"] },
       { title: "תזכורות והארכות",  desc: "משתתפים הדורשים טיפול דחוף", icon: Bell,          path: "/admin/reminders",          color: "text-rose-500 bg-rose-500/10",      roles: ["admin","manager","social_worker"] },
       { title: "מאגר עו״ס שיקום",  desc: "ניהול מלווי משרד הביטחון",  icon: Briefcase,     path: "/admin/rehab-workers",      color: "text-teal-500 bg-teal-500/10",      roles: ["admin","manager","social_worker"] },

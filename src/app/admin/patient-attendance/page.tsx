@@ -386,6 +386,11 @@ function AttendancePageContent() {
               <ClipboardList className="w-3.5 h-3.5" />
               מבט טבלאי (אקסל)
             </button>
+            <button onClick={() => router.push("/reports/attendance")}
+              className="flex items-center gap-2 px-4 h-9 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs font-bold text-rose-500 hover:bg-rose-500/20 transition-colors">
+              <ClipboardList className="w-3.5 h-3.5" />
+              דוח נוכחות
+            </button>
             <button onClick={() => setShowCalendar(!showCalendar)}
               className="flex items-center gap-2 px-4 h-9 bg-[var(--foreground)]/5 border border-[var(--border)] rounded-xl text-xs font-bold hover:bg-[var(--foreground)]/10 transition-colors">
               <CalendarIcon className="w-3.5 h-3.5 text-emerald-500" />
