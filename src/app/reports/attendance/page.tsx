@@ -1,16 +1,18 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import * as XLSX from "xlsx";
-import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Loader2, Printer, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, FileSpreadsheet, Info, Loader2, Printer, Search } from "lucide-react";
 import { db } from "@/lib/firebase/config";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { loadRefs, Refs } from "@/lib/workshops/data";
 import {
-  addDaysISO, attentionList, buildReport, DAY_NAME, DayCell, DayMark, Flag, PatientRow, REASONS, Report, ReportPatient,
+  addDaysISO, attentionList, buildReport, DAY_NAME, DayCell, DayMark, Flag, FlagKind, PatientRow, REASONS, Report, ReportPatient,
 } from "@/lib/attendance/report";
+
+type SortKey = "name" | "rate" | "absent" | "streak" | "late" | "unmarked" | "trend";
 
 // ── period ────────────────────────────────────────────────────────────────────────────────
 
@@ -29,9 +31,11 @@ const fmtFull = (d: string) => `${fmt(d)}.${d.slice(2, 4)}`;
 
 // ── data ──────────────────────────────────────────────────────────────────────────────────
 
+type Patient = ReportPatient & { active: boolean };
+
 interface Loaded {
   refs: Refs;
-  patients: ReportPatient[];
+  patients: Patient[];
   days: Map<string, DayMark>;
   closures: { date: string; programIds: string[] }[];
   sessions: { patientId: string; date: string; workshopId: string; status: "present" | "absent" }[];
@@ -63,7 +67,7 @@ async function loadAll(from: string, to: string): Promise<Loaded> {
   }
   const marked = new Set([...days.keys()].map(k => k.slice(0, k.length - 11)));
 
-  const patients: ReportPatient[] = [];
+  const patients: Patient[] = [];
   patSnap.forEach(d => {
     const x = d.data();
     const active = (x.status || "active") === "active";
@@ -75,7 +79,7 @@ async function loadAll(from: string, to: string): Promise<Loaded> {
     patients.push({
       id: d.id, name, programIds: x.programIds?.length ? x.programIds : x.programId ? [x.programId] : [],
       groupIds: x.groupIds?.length ? x.groupIds : x.hosenType ? [x.hosenType] : [],
-      startDate: x.startDate || undefined, endDate: x.endDate || undefined, workerId: x.assignedWorkerId || undefined,
+      startDate: x.startDate || undefined, endDate: x.endDate || undefined, workerId: x.assignedWorkerId || undefined, active,
     });
   });
 
@@ -87,6 +91,90 @@ async function loadAll(from: string, to: string): Promise<Loaded> {
   wsSnap?.forEach(d => workshopNames.set(d.id, String(d.data().name || "")));
 
   return { refs, patients: patients.sort((a, b) => a.name.localeCompare(b.name, "he")), days, closures, sessions, workshopNames };
+}
+
+// ── explanations (the ⓘ bubbles) ──────────────────────────────────────────────────────────
+
+const EXPLAIN = {
+  status: "ברירת המחדל: משתתפים פעילים בלבד. ״כולם״ מוסיף משתתפים שסיימו או הוקפאו, אם היו בשהות בתקופה או סומנו בה.",
+  worker: "העובד/ת הסוציאלי/ת או המטפל/ת המשויכים בתיק המשתתף. כך כל מטפל/ת רואה רק את המשתתפים שלו/ה.",
+  period: "התקופה שהדוח מחושב עליה. ״החודש״, ״השבוע״ וכו׳ מתעדכנים לבד לפי התאריך של היום. טווח שנבחר ידנית נשאר קבוע.",
+  saved: "הסינון נשמר בדפדפן הזה ונשאר עד שמשנים אותו.",
+  rate: "אחוז הנוכחות = ימי נוכחות חלקי הימים שסומנו (נוכח + נעדר). ימים שלא סומנו לא נספרים, לא לטובה ולא לרעה.",
+  participants: "מספר המשתתפים בדוח לפי הסינון, ומספר הימים בתקופה (כולל ימים שאין בהם פעילות).",
+  absentDays: "סך ימי ההיעדרות של כל המשתתפים בתקופה. ״בלי סיבה רשומה״ = היעדרות שלא נכתבה לה הערה במסך הנוכחות.",
+  lateEarly: "איחורים / יציאות מוקדמות: ימים שבהם המשתתף סומן נוכח, עם סימון איחור או יציאה לפני הסוף.",
+  attention: "משתתפים שיש להם לפחות ממצא אחד שכדאי לבדוק טיפולית: רצף היעדרויות, נוכחות נמוכה, ירידה, היעדרות ללא אישור, איחורים חוזרים או היעדרות ביום קבוע.",
+  unmarked: "ימי פעילות שבהם המשתתף היה אמור להגיע, ואף אחד לא סימן נוכחות או היעדרות. זה פער ברישום, לא היעדרות.",
+  weekday: "אחוז הנוכחות של כל המשתתפים בכל יום בשבוע. עוזר לזהות יום חלש (למשל ראשון אחרי סוף שבוע).",
+  reasons: "פילוח ההיעדרויות לפי ההערה שנרשמה. ״אחר״ = הערה חופשית, ״ללא סיבה״ = לא נרשמה הערה.",
+  name: "שם המשתתף, ומתחתיו התוכנית והקבוצה. נקודה אדומה = ממצא ברמה גבוהה. לחיצה על השורה פותחת פירוט.",
+  absent: "מספר הימים שהמשתתף סומן נעדר בתקופה.",
+  streak: "רצף = הכי הרבה ימי היעדרות ברציפות בתקופה. ״עכשיו״ = כמה ימים ברציפות הוא נעדר נכון ליום האחרון שסומן. יום שלא סומן לא שובר רצף ולא מאריך אותו.",
+  lateCol: "מספר האיחורים / מספר היציאות המוקדמות בתקופה.",
+  trend: "מגמה = אחוז הנוכחות בחצי השני של התקופה פחות האחוז בחצי הראשון, בנקודות. ▼ ירידה, ▲ עלייה. מופיע רק כשיש לפחות 3 ימים מסומנים בכל חצי.",
+  unmarkedCol: "ימי פעילות של המשתתף שלא סומנו בהם נוכחות או היעדרות.",
+  days: "ריבוע לכל יום פעילות: ירוק נוכח, אדום נעדר, צהוב לא סומן, אפור סגור. מסגרת חומה = איחור או יציאה מוקדמת. מעבר עם העכבר מראה תאריך והערה.",
+  workshops: "נוכחות במפגשי הסדנאות לפי סימון הנוכחות בכל מפגש (לא נוכחות היום). הסדנאות עם הנוכחות הנמוכה ביותר למעלה.",
+  expected: "ימים צפויים = ימים שהתוכנית של המשתתף פעילה בהם, בתוך תאריכי השהות שלו, לא סגורים ביומן ולא בעתיד.",
+  lastPresent: "היום האחרון בתקופה שבו המשתתף סומן נוכח.",
+  sessions: "מפגשי סדנה שבהם המשתתף סומן נוכח או נעדר.",
+  print: "הדפסה מרוכזת: עמוד לכל תוכנית, בטבלה צפופה אחת עם הממצאים, בלי גרפים. מדפיס לפי הסינון הנוכחי.",
+};
+const FLAG_EXPLAIN: Record<FlagKind, string> = {
+  streak: "3 ימי היעדרות ומעלה ברציפות. אדום = הרצף עדיין נמשך ביום האחרון שסומן, כדאי ליצור קשר.",
+  low: "נוכחות מתחת ל-70% (מתוך לפחות 4 ימים מסומנים). מתחת ל-50% מסומן באדום.",
+  drop: "אחוז הנוכחות בחצי השני של התקופה נמוך ב-20 נקודות ומעלה מהחצי הראשון.",
+  unexcused: "שתי היעדרויות ומעלה שנרשמה להן הערה ״ללא אישור״.",
+  late: "3 איחורים ומעלה בתקופה.",
+  early: "3 יציאות מוקדמות ומעלה בתקופה.",
+  weekday: "המשתתף נעדר ב-60% ומעלה מהפעמים באותו יום בשבוע (לפחות 3 פעמים), אף שבשאר הימים הוא מגיע.",
+  unmarked: "3 ימי פעילות ומעלה בלי סימון. פער ברישום, לא ממצא טיפולי.",
+};
+
+/** A ⓘ bubble: hover on a computer, tap on a phone. Fixed position, so a scrolling table never clips it. */
+function Tip({ text, children }: { text: string; children?: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const show = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(window.innerWidth - 272, r.left + r.width / 2 - 132)) });
+  };
+  useEffect(() => {
+    if (!pos) return;
+    const hide = () => setPos(null);
+    window.addEventListener("scroll", hide, true);
+    return () => window.removeEventListener("scroll", hide, true);
+  }, [pos]);
+  return (
+    <span ref={ref} className="inline-flex items-center gap-1 cursor-help" tabIndex={0} aria-label={text}
+      onMouseEnter={show} onMouseLeave={() => setPos(null)} onFocus={show} onBlur={() => setPos(null)}
+      onClick={e => { e.stopPropagation(); if (pos) setPos(null); else show(); }}>
+      {children}
+      <Info className="w-3.5 h-3.5 shrink-0 opacity-40 print:hidden" aria-hidden />
+      {pos && (
+        <span role="tooltip" style={{ top: pos.top, left: pos.left }}
+          className="fixed z-[100] w-64 rounded-xl bg-slate-900 text-white text-xs font-normal leading-relaxed text-right whitespace-normal p-3 shadow-xl print:hidden">{text}</span>
+      )}
+    </span>
+  );
+}
+
+// ── saved filters ─────────────────────────────────────────────────────────────────────────
+
+const STORE = "attendanceReport.filters.v1";
+interface Saved { preset: string; from: string; to: string; programId: string; groupId: string; workerId: string; status: "active" | "all"; search: string; sort: { key: SortKey; dir: 1 | -1 } }
+function loadSaved(): Saved {
+  const def: Saved = { preset: "month", from: "", to: "", programId: "", groupId: "", workerId: "", status: "active", search: "", sort: { key: "rate", dir: 1 } };
+  if (typeof window === "undefined") return withRange(def);
+  try { return withRange({ ...def, ...JSON.parse(localStorage.getItem(STORE) || "{}") }); } catch { return withRange(def); }
+}
+/** A preset is recomputed every visit ("this month" stays this month); a custom range is kept as it was. */
+function withRange(s: Saved): Saved {
+  const p = PRESETS.find(x => x.id === s.preset);
+  if (p) { const [from, to] = p.range(); return { ...s, from, to }; }
+  if (!s.from || !s.to) { const [from, to] = PRESETS[1].range(); return { ...s, preset: "month", from, to }; }
+  return s;
 }
 
 // ── look ──────────────────────────────────────────────────────────────────────────────────
@@ -103,20 +191,25 @@ const card = "bg-[var(--surface)] border border-[var(--border)] rounded-2xl";
 const chip = (on: boolean) => `h-8 px-3 rounded-full text-xs font-bold border transition ${on ? "bg-[var(--primary)] text-white border-[var(--primary)]" : "border-[var(--border)] text-[var(--foreground)]/70 hover:bg-[var(--foreground)]/5"}`;
 const select = "h-9 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-semibold";
 
-type SortKey = "name" | "rate" | "absent" | "streak" | "late" | "unmarked" | "trend";
 
 export default function AttendanceReportPage() {
   const router = useRouter();
-  const [preset, setPreset] = useState("month");
-  const [[from, to], setRange] = useState<[string, string]>(PRESETS[1].range());
+  const [initial] = useState(loadSaved);
+  const [preset, setPreset] = useState(initial.preset);
+  const [[from, to], setRange] = useState<[string, string]>([initial.from, initial.to]);
   const [data, setData] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [programId, setProgramId] = useState("");
-  const [groupId, setGroupId] = useState("");
-  const [workerId, setWorkerId] = useState("");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "rate", dir: 1 });
+  const [programId, setProgramId] = useState(initial.programId);
+  const [groupId, setGroupId] = useState(initial.groupId);
+  const [workerId, setWorkerId] = useState(initial.workerId);
+  const [status, setStatus] = useState<"active" | "all">(initial.status);
+  const [search, setSearch] = useState(initial.search);
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(initial.sort);
+  useEffect(() => {
+    try { localStorage.setItem(STORE, JSON.stringify({ preset, from, to, programId, groupId, workerId, status, search, sort } satisfies Saved)); } catch { /* private mode */ }
+  }, [preset, from, to, programId, groupId, workerId, status, search, sort]);
+  const resetFilters = () => { setPreset("month"); setRange(PRESETS[1].range()); setProgramId(""); setGroupId(""); setWorkerId(""); setStatus("active"); setSearch(""); };
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -138,14 +231,14 @@ export default function AttendanceReportPage() {
   const report: Report | null = useMemo(() => {
     if (!data) return null;
     const q = search.trim();
-    const patients = data.patients.filter(p => (!programId || p.programIds.includes(programId)) && (!groupId || p.groupIds.includes(groupId))
+    const patients = data.patients.filter(p => (status === "all" || p.active) && (!programId || p.programIds.includes(programId)) && (!groupId || p.groupIds.includes(groupId))
       && (!workerId || p.workerId === workerId) && (!q || p.name.includes(q)));
     const ids = new Set(patients.map(p => p.id));
     return buildReport({
       from, to, today: todayISO(), patients, programs: data.refs.programs, closures: data.closures, days: data.days,
       sessions: data.sessions.filter(s => ids.has(s.patientId)),
     });
-  }, [data, from, to, programId, groupId, workerId, search]);
+  }, [data, from, to, programId, groupId, workerId, status, search]);
 
   const rows = useMemo(() => {
     if (!report) return [];
@@ -159,7 +252,7 @@ export default function AttendanceReportPage() {
   const attention = useMemo(() => (report ? attentionList(report.rows) : []), [report]);
 
   const where = (p: ReportPatient) => [p.programIds.map(progName).filter(Boolean).join(", "), p.groupIds.map(groupName).filter(Boolean).join(", ")].filter(Boolean).join(" · ");
-  const filterText = [programId && progName(programId), groupId && groupName(groupId), workerId && `מטפל/ת: ${staffName(workerId)}`].filter(Boolean).join(" · ") || "כל המשתתפים";
+  const filterText = [status === "active" ? "פעילים" : "כל הסטטוסים", programId && progName(programId), groupId && groupName(groupId), workerId && `מטפל/ת: ${staffName(workerId)}`].filter(Boolean).join(" · ");
 
   const exportExcel = () => {
     if (!report || !data) return;
@@ -192,27 +285,29 @@ export default function AttendanceReportPage() {
   };
 
   const sortBy = (key: SortKey) => setSort(s => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "name" || key === "rate" || key === "trend" ? 1 : -1 }));
-  const th = (k: SortKey, label: string) => (
-    <th key={k} className="px-2 py-2 font-bold whitespace-nowrap"><button onClick={() => sortBy(k)} className="hover:underline">{label}{sort.key === k ? (sort.dir === 1 ? " ▲" : " ▼") : ""}</button></th>
+  const th = (k: SortKey, label: string, tip: string) => (
+    <th key={k} className="px-2 py-2 font-bold whitespace-nowrap"><span className="inline-flex items-center gap-1"><button onClick={() => sortBy(k)} className="hover:underline">{label}{sort.key === k ? (sort.dir === 1 ? " ▲" : " ▼") : ""}</button><Tip text={tip} /></span></th>
   );
 
   return (
     <RoleGuard allowedRoles={["admin", "manager", "social_worker", "instructor"]} redirectTo="/">
       <div dir="rtl" className="min-h-screen bg-[var(--background)] text-[var(--foreground)] pb-24 print:pb-0">
-        <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--background)]/90 backdrop-blur px-4 md:px-6 py-3 flex items-center gap-3 flex-wrap print:static">
+        <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--background)]/90 backdrop-blur px-4 md:px-6 py-3 flex items-center gap-3 flex-wrap print:hidden">
           <button onClick={() => router.back()} aria-label="חזרה" className="w-9 h-9 rounded-xl border border-[var(--border)] flex items-center justify-center print:hidden"><ChevronRight className="w-5 h-5" /></button>
           <div className="flex-1 min-w-0">
             <h1 className="text-lg md:text-xl font-bold">דוח נוכחות משתתפים</h1>
             <p className="text-xs text-[var(--foreground)]/55">{fmtFull(from)} – {fmtFull(to)} · {filterText}</p>
           </div>
           <button onClick={() => window.print()} disabled={!report} className="h-9 px-3 rounded-xl border border-[var(--border)] text-sm font-bold flex items-center gap-1.5 print:hidden"><Printer className="w-4 h-4" />הדפסה</button>
+          <Tip text={EXPLAIN.print} />
           <button onClick={exportExcel} disabled={!report} className="h-9 px-3 rounded-xl bg-[var(--primary)] text-white text-sm font-bold flex items-center gap-1.5 print:hidden"><FileSpreadsheet className="w-4 h-4" />אקסל</button>
         </header>
 
-        <main className="max-w-7xl mx-auto px-4 md:px-6 py-4 space-y-4">
+        <main className="max-w-7xl mx-auto px-4 md:px-6 py-4 space-y-4 print:hidden">
           {/* Filters */}
           <section className={`${card} p-3 space-y-3 print:hidden`}>
             <div className="flex flex-wrap items-center gap-1.5">
+              <Tip text={EXPLAIN.period}><span className="text-xs font-bold ml-1">תקופה</span></Tip>
               {PRESETS.map(p => <button key={p.id} onClick={() => { setPreset(p.id); setRange(p.range()); }} className={chip(preset === p.id)}>{p.label}</button>)}
               <span className="flex items-center gap-1 text-xs font-semibold mr-2">
                 <input type="date" value={from} onChange={e => { setPreset(""); setRange([e.target.value, to]); }} className={select} />
@@ -221,6 +316,13 @@ export default function AttendanceReportPage() {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1">
+                <select className={select} value={status} onChange={e => setStatus(e.target.value as "active" | "all")}>
+                  <option value="active">פעילים</option>
+                  <option value="all">כולם (גם שסיימו)</option>
+                </select>
+                <Tip text={EXPLAIN.status} />
+              </span>
               <select className={select} value={programId} onChange={e => { setProgramId(e.target.value); setGroupId(""); }}>
                 <option value="">כל התוכניות</option>
                 {refs?.programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -235,10 +337,15 @@ export default function AttendanceReportPage() {
                   {workers.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
               )}
+              {workers.length > 0 && <Tip text={EXPLAIN.worker} />}
               <div className="relative">
                 <Search className="w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--foreground)]/35" />
                 <input value={search} onChange={e => setSearch(e.target.value)} placeholder="חיפוש משתתף/ת" className={`${select} pr-8 w-48`} />
               </div>
+              <span className="mr-auto inline-flex items-center gap-2 text-xs">
+                <Tip text={EXPLAIN.saved}><span className="text-[var(--foreground)]/50">הסינון נשמר</span></Tip>
+                <button onClick={resetFilters} className="font-bold underline text-[var(--foreground)]/65">איפוס</button>
+              </span>
             </div>
           </section>
 
@@ -250,15 +357,15 @@ export default function AttendanceReportPage() {
               {/* Summary */}
               <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                 {[
-                  { label: "אחוז נוכחות", value: report.totals.rate === null ? "—" : `${report.totals.rate}%`, cls: rateColor(report.totals.rate), sub: `${report.totals.present} מתוך ${report.totals.present + report.totals.absent} ימים מסומנים` },
-                  { label: "משתתפים", value: report.rows.length, sub: `${report.dates.length} ימים בתקופה` },
-                  { label: "ימי היעדרות", value: report.totals.absent, sub: `${report.byReason["ללא סיבה"]} בלי סיבה רשומה` },
-                  { label: "איחורים / יציאות", value: `${report.totals.late} / ${report.totals.leftEarly}` },
-                  { label: "דורשים תשומת לב", value: attention.length, cls: attention.length ? "text-rose-600" : "", sub: "לפי הממצאים למטה" },
-                  { label: "ימים ללא סימון", value: report.totals.unmarked, cls: report.totals.unmarked ? "text-amber-600" : "", sub: "ימי פעילות שלא סומנו" },
+                  { label: "אחוז נוכחות", tip: EXPLAIN.rate, value: report.totals.rate === null ? "—" : `${report.totals.rate}%`, cls: rateColor(report.totals.rate), sub: `${report.totals.present} מתוך ${report.totals.present + report.totals.absent} ימים מסומנים` },
+                  { label: "משתתפים", tip: EXPLAIN.participants, value: report.rows.length, sub: `${report.dates.length} ימים בתקופה` },
+                  { label: "ימי היעדרות", tip: EXPLAIN.absentDays, value: report.totals.absent, sub: `${report.byReason["ללא סיבה"]} בלי סיבה רשומה` },
+                  { label: "איחורים / יציאות", tip: EXPLAIN.lateEarly, value: `${report.totals.late} / ${report.totals.leftEarly}` },
+                  { label: "דורשים תשומת לב", tip: EXPLAIN.attention, value: attention.length, cls: attention.length ? "text-rose-600" : "", sub: "לפי הממצאים למטה" },
+                  { label: "ימים ללא סימון", tip: EXPLAIN.unmarked, value: report.totals.unmarked, cls: report.totals.unmarked ? "text-amber-600" : "", sub: "ימי פעילות שלא סומנו" },
                 ].map(k => (
                   <div key={k.label} className={`${card} p-3`}>
-                    <div className="text-xs font-semibold text-[var(--foreground)]/55">{k.label}</div>
+                    <div className="text-xs font-semibold text-[var(--foreground)]/55"><Tip text={k.tip}>{k.label}</Tip></div>
                     <div className={`text-2xl font-extrabold mt-0.5 ${k.cls || ""}`}>{k.value}</div>
                     {k.sub && <div className="text-[11px] text-[var(--foreground)]/45 mt-0.5">{k.sub}</div>}
                   </div>
@@ -267,7 +374,7 @@ export default function AttendanceReportPage() {
 
               {/* Attention */}
               <section className={`${card} p-4`}>
-                <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-rose-500" />דורש תשומת לב טיפולית</h2>
+                <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-rose-500" /><Tip text={EXPLAIN.attention}>דורש תשומת לב טיפולית</Tip></h2>
                 <p className="text-xs text-[var(--foreground)]/50 mt-0.5 mb-3">רצף היעדרויות, נוכחות מתחת ל-70%, ירידה בנוכחות, היעדרויות ללא אישור, איחורים חוזרים והיעדרות קבועה ביום מסוים.</p>
                 {attention.length === 0 ? <p className="text-sm text-[var(--foreground)]/55">אין ממצאים בתקופה הזו.</p> : (
                   <ul className="divide-y divide-[var(--border)]">
@@ -276,7 +383,7 @@ export default function AttendanceReportPage() {
                         <button onClick={() => { setOpen(r.patient.id); document.getElementById(`row-${r.patient.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }} className="font-bold hover:underline">{r.patient.name}</button>
                         <span className="text-xs text-[var(--foreground)]/50">{where(r.patient)}{r.patient.workerId ? ` · ${staffName(r.patient.workerId)}` : ""}</span>
                         <span className={`text-sm font-bold ${rateColor(r.rate)}`}>{r.rate === null ? "" : `${r.rate}%`}</span>
-                        <span className="flex flex-wrap gap-1">{r.flags.filter(f => f.kind !== "unmarked").map((f, i) => <span key={i} className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${FLAG_STYLE[f.level]}`}>{f.text}</span>)}</span>
+                        <span className="flex flex-wrap gap-1">{r.flags.filter(f => f.kind !== "unmarked").map((f, i) => <FlagChip key={i} f={f} />)}</span>
                       </li>
                     ))}
                   </ul>
@@ -286,7 +393,7 @@ export default function AttendanceReportPage() {
               {/* Patterns */}
               <section className="grid md:grid-cols-2 gap-4">
                 <div className={`${card} p-4`}>
-                  <h2 className="font-bold mb-3">נוכחות לפי יום בשבוע</h2>
+                  <h2 className="font-bold mb-3"><Tip text={EXPLAIN.weekday}>נוכחות לפי יום בשבוע</Tip></h2>
                   {report.byWeekday.length === 0 ? <p className="text-sm text-[var(--foreground)]/55">אין סימונים.</p> : report.byWeekday.map(d => (
                     <div key={d.day} className="flex items-center gap-2 text-sm mb-1.5">
                       <span className="w-14 font-semibold">{DAY_NAME[d.day]}</span>
@@ -297,7 +404,7 @@ export default function AttendanceReportPage() {
                   ))}
                 </div>
                 <div className={`${card} p-4`}>
-                  <h2 className="font-bold mb-3">סיבות היעדרות</h2>
+                  <h2 className="font-bold mb-3"><Tip text={EXPLAIN.reasons}>סיבות היעדרות</Tip></h2>
                   {report.totals.absent === 0 ? <p className="text-sm text-[var(--foreground)]/55">אין היעדרויות.</p> : REASONS.filter(r => report.byReason[r]).map(r => (
                     <div key={r} className="flex items-center gap-2 text-sm mb-1.5">
                       <span className="w-20 font-semibold">{r}</span>
@@ -320,7 +427,7 @@ export default function AttendanceReportPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead className="bg-[var(--foreground)]/[0.03] text-xs text-[var(--foreground)]/65 text-right">
-                      <tr>{th("name", "שם")}{th("rate", "נוכחות")}{th("absent", "נעדר")}{th("streak", "רצף")}{th("late", "איחור / יציאה")}{th("trend", "מגמה")}{th("unmarked", "לא סומן")}<th className="px-2 py-2 font-bold">ימים</th></tr>
+                      <tr>{th("name", "שם", EXPLAIN.name)}{th("rate", "נוכחות", EXPLAIN.rate)}{th("absent", "נעדר", EXPLAIN.absent)}{th("streak", "רצף", EXPLAIN.streak)}{th("late", "איחור / יציאה", EXPLAIN.lateCol)}{th("trend", "מגמה", EXPLAIN.trend)}{th("unmarked", "לא סומן", EXPLAIN.unmarkedCol)}<th className="px-2 py-2 font-bold"><Tip text={EXPLAIN.days}>ימים</Tip></th></tr>
                     </thead>
                     <tbody>
                       {rows.map(r => {
@@ -367,7 +474,7 @@ export default function AttendanceReportPage() {
               {/* Workshops */}
               {report.byWorkshop.length > 0 && (
                 <section className={`${card} p-4`}>
-                  <h2 className="font-bold">נוכחות בסדנאות</h2>
+                  <h2 className="font-bold"><Tip text={EXPLAIN.workshops}>נוכחות בסדנאות</Tip></h2>
                   <p className="text-xs text-[var(--foreground)]/50 mt-0.5 mb-3">לפי סימוני הנוכחות במפגשים. הנמוכות ביותר למעלה.</p>
                   <div className="grid sm:grid-cols-2 gap-x-6">
                     {report.byWorkshop.map(w => (
@@ -384,6 +491,8 @@ export default function AttendanceReportPage() {
             </>
           )}
         </main>
+        {!loading && report && <PrintReport report={report} attention={attention} from={from} to={to} filterText={filterText}
+          programOf={p => (programId && p.programIds.includes(programId) ? programId : p.programIds[0] || "")} progName={progName} groupName={groupName} />}
       </div>
     </RoleGuard>
   );
@@ -395,12 +504,12 @@ function PatientDetail({ r, worker }: { r: PatientRow; worker: string }) {
   return (
     <div className="grid md:grid-cols-3 gap-4 text-sm">
       <div className="space-y-1">
-        <div><b>ימים צפויים:</b> {r.expected} · <b>נוכח:</b> {r.present} · <b>נעדר:</b> {r.absent} · <b>לא סומן:</b> {r.unmarked}</div>
-        <div><b>נוכחות אחרונה:</b> {r.lastPresent ? fmtFull(r.lastPresent) : "אין בתקופה"}</div>
+        <div><Tip text={EXPLAIN.expected}><b>ימים צפויים:</b></Tip> {r.expected} · <b>נוכח:</b> {r.present} · <b>נעדר:</b> {r.absent} · <b>לא סומן:</b> {r.unmarked}</div>
+        <div><Tip text={EXPLAIN.lastPresent}><b>נוכחות אחרונה:</b></Tip> {r.lastPresent ? fmtFull(r.lastPresent) : "אין בתקופה"}</div>
         {worker && <div><b>מטפל/ת:</b> {worker}</div>}
-        {(r.sessionsPresent + r.sessionsAbsent > 0) && <div><b>מפגשי סדנה:</b> נכח/ה ב-{r.sessionsPresent}, נעדר/ה מ-{r.sessionsAbsent}</div>}
+        {(r.sessionsPresent + r.sessionsAbsent > 0) && <div><Tip text={EXPLAIN.sessions}><b>מפגשי סדנה:</b></Tip> נכח/ה ב-{r.sessionsPresent}, נעדר/ה מ-{r.sessionsAbsent}</div>}
         {r.patient.endDate && <div><b>סיום שהות:</b> {fmtFull(r.patient.endDate)}</div>}
-        {r.flags.length > 0 && <div className="flex flex-wrap gap-1 pt-1">{r.flags.map((f, i) => <span key={i} className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${FLAG_STYLE[f.level]}`}>{f.text}</span>)}</div>}
+        {r.flags.length > 0 && <div className="flex flex-wrap gap-1 pt-1">{r.flags.map((f, i) => <FlagChip key={i} f={f} />)}</div>}
       </div>
       <div>
         <b>היעדרויות ({absences.length})</b>
@@ -416,6 +525,92 @@ function PatientDetail({ r, worker }: { r: PatientRow; worker: string }) {
           {!marks.length && <li className="text-[var(--foreground)]/45">אין</li>}
         </ul>
       </div>
+    </div>
+  );
+}
+
+function FlagChip({ f }: { f: Flag }) {
+  return (
+    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${FLAG_STYLE[f.level]}`}>
+      <Tip text={FLAG_EXPLAIN[f.kind]}>{f.text}</Tip>
+    </span>
+  );
+}
+
+// ── print: one compact table per program, landscape, no charts ───────────────────────────
+
+const REASON_SHORT: Record<string, string> = { "חולה": "חולה", "ועדה": "ועדה", "בדיקה": "בדיקה", "ללא אישור": "ל.אישור", "אחר": "אחר", "ללא סיבה": "ל.סיבה" };
+const DAY_SHORT = ["א", "ב", "ג", "ד", "ה", "ו", "ש"];
+
+function PrintReport({ report, attention, from, to, filterText, programOf, progName, groupName }: {
+  report: Report; attention: PatientRow[]; from: string; to: string; filterText: string;
+  programOf: (p: ReportPatient) => string; progName: (id: string) => string; groupName: (id: string) => string;
+}) {
+  const flagged = new Set(attention.map(r => r.patient.id));
+  const byProgram = new Map<string, PatientRow[]>();
+  for (const r of report.rows) {
+    const id = programOf(r.patient);
+    byProgram.set(id, [...(byProgram.get(id) || []), r]);
+  }
+  const programs = [...byProgram].sort((a, b) => (progName(a[0]) || "ת").localeCompare(progName(b[0]) || "ת", "he"));
+  const sum = (rows: PatientRow[]) => {
+    const t = rows.reduce((a, r) => ({ p: a.p + r.present, a: a.a + r.absent, u: a.u + r.unmarked, l: a.l + r.late, e: a.e + r.leftEarly }), { p: 0, a: 0, u: 0, l: 0, e: 0 });
+    const wk = Array.from({ length: 7 }, (_, d) => rows.reduce((a, r) => [a[0] + r.byWeekday[d][0], a[1] + r.byWeekday[d][1]], [0, 0]));
+    return { ...t, rate: t.p + t.a ? Math.round((t.p / (t.p + t.a)) * 100) : null, wk };
+  };
+  const cell = "border border-slate-300 px-1 py-[1px]";
+  const all = sum(report.rows);
+  return (
+    <div dir="rtl" className="hidden print:block text-black text-[8.5pt] leading-tight" style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+      <style>{`@media print { @page { size: A4 landscape; margin: 8mm; } }`}</style>
+      <div className="flex justify-between items-baseline border-b-2 border-black pb-1 mb-1">
+        <div><b className="text-[12pt]">דוח נוכחות משתתפים</b> · {fmtFull(from)} – {fmtFull(to)} · {filterText}</div>
+        <div>הופק {fmtFull(todayISO())}</div>
+      </div>
+      <div className="mb-1">
+        <b>סה״כ:</b> נוכחות {all.rate ?? "—"}% · {report.rows.length} משתתפים · {all.a} ימי היעדרות · {all.l} איחורים · {all.e} יציאות מוקדמות · {all.u} ימים לא סומנו · <b>{attention.length} דורשים תשומת לב (●)</b>
+      </div>
+      <div className="mb-2 text-[7.5pt] text-slate-600">
+        % = נוכחות מתוך הימים שסומנו · צפוי = ימי פעילות בתקופה · רצף = הכי הרבה היעדרויות ברציפות (בסוגריים: הרצף הנוכחי) · מגמה = שינוי בנקודות בין חצי התקופה הראשון לשני · ל.סיבה = היעדרות בלי הערה
+      </div>
+      {programs.map(([pid, rows]) => {
+        const t = sum(rows);
+        const sorted = [...rows].sort((a, b) => a.patient.name.localeCompare(b.patient.name, "he"));
+        return (
+          <section key={pid || "none"} className="mb-3" style={{ breakInside: rows.length <= 25 ? "avoid" : "auto" }}>
+            <div className="bg-slate-200 px-1.5 py-0.5 flex flex-wrap gap-x-3" style={{ breakAfter: "avoid" }}>
+              <b className="text-[10pt]">{progName(pid) || "ללא תוכנית"}</b>
+              <span>נוכחות {t.rate ?? "—"}% · {rows.length} משתתפים · {t.a} היעדרויות · {t.l}/{t.e} איחור/יציאה · {t.u} לא סומנו</span>
+              <span className="text-slate-600">לפי יום: {t.wk.map(([a, m], d) => (m ? `${DAY_SHORT[d]} ${Math.round(((m - a) / m) * 100)}%` : "")).filter(Boolean).join(" · ")}</span>
+            </div>
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-right">
+                  {["שם", "קבוצה", "צפוי", "נוכח", "נעדר", "לא סומן", "%", "רצף", "איחור/יציאה", "מגמה", "סיבות היעדרות", "ממצאים"].map(h => <th key={h} className={`${cell} font-bold whitespace-nowrap`}>{h}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map(r => (
+                  <tr key={r.patient.id} style={{ breakInside: "avoid" }}>
+                    <td className={`${cell} whitespace-nowrap ${flagged.has(r.patient.id) ? "font-bold" : ""}`}>{flagged.has(r.patient.id) ? "● " : ""}{r.patient.name}</td>
+                    <td className={`${cell} whitespace-nowrap`}>{r.patient.groupIds.map(groupName).filter(Boolean).join(", ")}</td>
+                    <td className={`${cell} text-center`}>{r.expected}</td>
+                    <td className={`${cell} text-center`}>{r.present}</td>
+                    <td className={`${cell} text-center`}>{r.absent}</td>
+                    <td className={`${cell} text-center`}>{r.unmarked || ""}</td>
+                    <td className={`${cell} text-center font-bold`}>{r.rate ?? "—"}</td>
+                    <td className={`${cell} text-center`}>{r.longestStreak || ""}{r.currentStreak >= 2 ? ` (${r.currentStreak})` : ""}</td>
+                    <td className={`${cell} text-center`}>{r.late || r.leftEarly ? `${r.late}/${r.leftEarly}` : ""}</td>
+                    <td className={`${cell} text-center`} dir="ltr">{r.trend === null ? "" : `${r.trend > 0 ? "+" : ""}${r.trend}`}</td>
+                    <td className={`${cell} whitespace-nowrap`}>{REASONS.filter(k => r.reasons[k]).map(k => `${REASON_SHORT[k]} ${r.reasons[k]}`).join(" · ")}</td>
+                    <td className={cell}>{r.flags.filter(f => f.kind !== "unmarked").map(f => f.text).join("; ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
     </div>
   );
 }

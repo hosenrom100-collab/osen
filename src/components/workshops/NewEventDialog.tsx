@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { addDays, addMonths, format, parseISO } from "date-fns";
+import { addDays, addMonths, parseISO } from "date-fns";
 import { db } from "@/lib/firebase/config";
 import { addDoc, collection, getDocs, serverTimestamp } from "firebase/firestore";
 import { Dialog, fieldCls, labelCls, btnPrimary, btnGhost } from "./Dialog";
 import { StaffPicker } from "./StaffPicker";
 import { SpaceSelect } from "./SpaceSelect";
+import { CatalogPicker } from "./CatalogPicker";
 import { Refs } from "@/lib/workshops/data";
-import { ActivityType, pastel, typeById } from "@/lib/workshops/activityTypes";
+import { ActivityType, pastel } from "@/lib/workshops/activityTypes";
 import { DAY_FULL, Session, Workshop } from "@/lib/workshops/types";
 import { OPEN_END, addMinutes, dayOf, toISO, toMin } from "@/lib/workshops/dates";
 
@@ -58,17 +59,18 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
   const [saving, setSaving] = useState(false);
   const [library, setLibrary] = useState<Workshop[]>([]);
   const [fromLibrary, setFromLibrary] = useState<string | null>(null);
+  const [libLoading, setLibLoading] = useState(true);
+  // The calendar's "+" starts at the catalog; a copy (prefill) and the workshops screen (recurring) go straight to the form.
+  const [stage, setStage] = useState<"catalog" | "form">(pf || initial.recurring ? "form" : "catalog");
 
   useEffect(() => {
     const bands = new Set(types.filter(t => t.band).map(t => t.id));
     getDocs(collection(db, "workshops"))
       .then(snap => setLibrary(libraryOf(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Workshop), bands)))
-      .catch(() => setLibrary([]));
+      .catch(() => setLibrary([]))
+      .finally(() => setLibLoading(false));
   }, [types]);
 
-  const progName = (id: string) => refs.programs.find(p => p.id === id)?.name || "";
-  const q = name.trim();
-  const suggestions = fromLibrary ? [] : library.filter(w => !q || w.name.includes(q)).filter(w => w.name.trim() !== q || w.programId !== programId).slice(0, 8);
   // Start from an activity in the library: everything but the date and the start time comes from it.
   const pickFromLibrary = (w: Workshop) => {
     const slot = w.slots?.[0];
@@ -113,33 +115,22 @@ export function NewEventDialog({ refs, types, initial, existing = [], busyFor, r
     } finally { setSaving(false); }
   };
 
+  if (stage === "catalog") {
+    return <CatalogPicker refs={refs} types={types} library={library} loading={libLoading} programId={initial.programId}
+      onPick={w => { pickFromLibrary(w); setStage("form"); }} onBlank={() => setStage("form")} onClose={onClose} />;
+  }
+
   return (
     <Dialog title={initial.recurring ? "פעילות חדשה" : "אירוע חדש"} subtitle="סדנה, ישיבת צוות או כל פעילות אחרת, חד-פעמית או חוזרת" onClose={onClose} wide
       footer={<>
         <button onClick={save} disabled={saving || !valid} className={btnPrimary}>{every ? (noEnd ? "צור אירוע חוזר" : `צור ${occurrences} מפגשים`) : "צור אירוע"}</button>
         <button onClick={onClose} className={btnGhost}>ביטול</button>
+        {!pf && !initial.recurring && <button onClick={() => setStage("catalog")} className="mr-auto text-sm font-semibold text-[var(--accent-text)] underline">חזרה לקטלוג</button>}
       </>}>
       <div>
         <label className={labelCls}>שם הפעילות</label>
-        <input autoFocus className={fieldCls} value={name} placeholder="הקלידו שם, או בחרו מהמאגר למטה" onChange={e => { setName(e.target.value); setFromLibrary(null); }} />
-        {fromLibrary && <p className="text-xs text-[var(--foreground)]/55 mt-1.5">מולא מהמאגר: סוג, קבוצות, מעבירים, מרחב ומשך. נשאר לבחור תאריך ושעה.</p>}
-        {suggestions.length > 0 && (
-          <div className="mt-2">
-            <div className="text-xs font-semibold text-[var(--foreground)]/55 mb-1">{q ? "מהמאגר" : "מהמאגר · אחרונות"}</div>
-            <div className="flex flex-wrap gap-1.5">
-              {suggestions.map(w => {
-                const c = pastel(typeById(types, w.kind).hue);
-                return (
-                  <button key={w.id} type="button" onClick={() => pickFromLibrary(w)}
-                    className="px-2.5 py-1 rounded-full text-[13px] font-medium border border-s-[3px] hover:font-bold"
-                    style={{ backgroundColor: c.fill, color: c.ink, borderColor: c.soft, borderInlineStartColor: c.bar }}>
-                    {w.name.trim()}{refs.programs.length > 1 ? <span className="opacity-60"> · {progName(w.programId)}</span> : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <input autoFocus className={fieldCls} value={name} placeholder="שם הפעילות" onChange={e => { setName(e.target.value); setFromLibrary(null); }} />
+        {fromLibrary && <p className="text-xs text-[var(--foreground)]/55 mt-1.5">מולא מהקטלוג: סוג, קבוצות, מעבירים, מרחב ומשך. נשאר לבחור תאריך ושעה.</p>}
       </div>
 
       <div>

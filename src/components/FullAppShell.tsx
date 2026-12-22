@@ -20,8 +20,11 @@ export default function FullAppShell({ children }: { children: React.ReactNode }
             {children}
           </div>
         </div>
-        <BottomNav />
-        <HelpButton />
+        {/* Menus and the help button stay off paper. */}
+        <div className="print:hidden">
+          <BottomNav />
+          <HelpButton />
+        </div>
       </SettingsProvider>
     </AuthProvider>
   );
