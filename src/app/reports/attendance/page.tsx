@@ -157,8 +157,9 @@ function Tip({ text, children }: { text: string; children?: ReactNode }) {
       {children}
       <Info className="w-3.5 h-3.5 shrink-0 opacity-40 print:hidden" aria-hidden />
       {pos && (
-        <span role="tooltip" style={{ top: pos.top, left: pos.left }}
-          className="fixed z-[100] w-64 rounded-xl bg-slate-900 text-white text-xs font-normal leading-relaxed text-right whitespace-normal p-3 shadow-xl print:hidden">{text}</span>
+        // Colours inline: the light theme rewrites bg-slate-900 / text-white classes (globals.css), which left white text on white.
+        <span role="tooltip" style={{ top: pos.top, left: pos.left, background: "#1e293b", color: "#ffffff" }}
+          className="fixed z-[100] w-64 rounded-xl text-xs font-normal leading-relaxed text-right whitespace-normal p-3 shadow-xl print:hidden">{text}</span>
       )}
     </span>
   );
