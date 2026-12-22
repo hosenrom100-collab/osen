@@ -37,7 +37,7 @@ export interface ReportInput {
 export const REASONS = [...NOTE_CHIPS, "אחר", "ללא סיבה"] as const;
 export type Reason = (typeof REASONS)[number];
 
-export type FlagKind = "streak" | "low" | "drop" | "unexcused" | "late" | "early" | "weekday" | "unmarked";
+export type FlagKind = "streak" | "low" | "drop" | "unexcused" | "late" | "early" | "weekday" | "unmarked" | "treatment";
 export interface Flag { kind: FlagKind; level: "high" | "mid" | "info"; text: string }
 
 export type DayCell = "present" | "absent" | "unmarked" | "closed" | "off";
@@ -66,6 +66,8 @@ export interface PatientRow {
   /** One cell per date of the period, for the day strip. */
   cells: { date: string; cell: DayCell; late?: boolean; leftEarly?: boolean; note?: string }[];
   flags: Flag[];
+  /** From the start of treatment until today (filled by the screen once the history is loaded). */
+  treatment?: TreatmentTrend;
 }
 
 export interface Totals { present: number; absent: number; unmarked: number; late: number; leftEarly: number; expected: number; rate: number | null }
@@ -221,3 +223,82 @@ export function attentionList(rows: PatientRow[]): PatientRow[] {
 }
 
 export { DAY_NAME };
+
+// ── trend over the whole treatment ─────────────────────────────────────────────────────────
+
+export interface MonthStat { month: string; present: number; absent: number; late: number; leftEarly: number; rate: number | null; issues: number | null }
+export type Direction = "better" | "worse" | "steady" | "early";
+export interface TreatmentTrend {
+  since: string | null;          // start of treatment (start date, or the first mark)
+  months: MonthStat[];           // every month from the start to today, empty ones included
+  /** Attendance: the first two months with marks against the last two. */
+  attendance: { dir: Direction; from: number | null; to: number | null; delta: number | null };
+  /** Late arrivals + early leaves per present day, in %: lower is better. */
+  punctuality: { dir: Direction; from: number | null; to: number | null; delta: number | null };
+}
+
+export const TREND = { minMonths: 3, windowMonths: 2, minMarked: 4, points: 10 };
+
+const monthOf = (d: string) => d.slice(0, 7);
+function monthsBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  let [y, m] = from.slice(0, 7).split("-").map(Number);
+  const end = to.slice(0, 7);
+  for (let i = 0; i < 240; i++) {
+    const k = `${y}-${String(m).padStart(2, "0")}`;
+    if (k > end) break;
+    out.push(k);
+    if (++m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+
+/** How a participant's attendance and punctuality moved from the start of treatment until today. */
+export function treatmentTrend(patientId: string, startDate: string | undefined, days: Map<string, DayMark>, today: string): TreatmentTrend {
+  const mine: [string, DayMark][] = [];
+  const prefix = `${patientId}_`;
+  for (const [k, m] of days) if (k.startsWith(prefix) && k.length === prefix.length + 10) {
+    const d = k.slice(prefix.length);
+    if (d <= today && (!startDate || d >= startDate)) mine.push([d, m]);
+  }
+  mine.sort((a, b) => a[0].localeCompare(b[0]));
+  const since = startDate || mine[0]?.[0] || null;
+  const empty = { dir: "early" as Direction, from: null, to: null, delta: null };
+  if (!since) return { since, months: [], attendance: empty, punctuality: empty };
+
+  const byMonth = new Map(monthsBetween(since, today).map(k => [k, { month: k, present: 0, absent: 0, late: 0, leftEarly: 0 }]));
+  for (const [d, m] of mine) {
+    const b = byMonth.get(monthOf(d));
+    if (!b) continue;
+    if (m.status === "present") { b.present++; if (m.late) b.late++; if (m.leftEarly) b.leftEarly++; } else b.absent++;
+  }
+  const months: MonthStat[] = [...byMonth.values()].map(b => ({ ...b, rate: pct(b.present, b.present + b.absent), issues: pct(b.late + b.leftEarly, b.present) }));
+
+  // The opening and the latest stretch: two months each, among months that have marks.
+  const marked = months.filter(m => m.present + m.absent > 0);
+  if (marked.length < TREND.minMonths) return { since, months, attendance: empty, punctuality: empty };
+  const w = Math.min(TREND.windowMonths, Math.floor(marked.length / 2));
+  const head = marked.slice(0, w), tail = marked.slice(-w);
+  const agg = (ms: MonthStat[]) => ms.reduce((a, m) => ({ p: a.p + m.present, a: a.a + m.absent, i: a.i + m.late + m.leftEarly }), { p: 0, a: 0, i: 0 });
+  const h = agg(head), t = agg(tail);
+  const compare = (from: number | null, to: number | null, lowerIsBetter: boolean) => {
+    if (from === null || to === null) return empty;
+    const delta = to - from;
+    const dir: Direction = Math.abs(delta) < TREND.points ? "steady" : (delta > 0) !== lowerIsBetter ? "better" : "worse";
+    return { dir, from, to, delta };
+  };
+  const enough = h.p + h.a >= TREND.minMarked && t.p + t.a >= TREND.minMarked;
+  return {
+    since, months,
+    attendance: enough ? compare(pct(h.p, h.p + h.a), pct(t.p, t.p + t.a), false) : empty,
+    punctuality: enough && h.p >= TREND.minMarked && t.p >= TREND.minMarked ? compare(pct(h.i, h.p), pct(t.i, t.p), true) : empty,
+  };
+}
+
+/** Findings from the treatment trend, to join the period's flags. */
+export function trendFlags(t: TreatmentTrend): Flag[] {
+  const f: Flag[] = [];
+  if (t.attendance.dir === "worse") f.push({ kind: "treatment", level: "mid", text: `החמרה בנוכחות מתחילת הטיפול: ${t.attendance.from}% ← ${t.attendance.to}%` });
+  if (t.punctuality.dir === "worse") f.push({ kind: "treatment", level: "info", text: `יותר איחורים/יציאות מתחילת הטיפול: ${t.punctuality.from}% ← ${t.punctuality.to}% מהימים` });
+  return f;
+}

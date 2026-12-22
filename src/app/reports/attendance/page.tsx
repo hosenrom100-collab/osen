@@ -9,10 +9,10 @@ import { db } from "@/lib/firebase/config";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { loadRefs, Refs } from "@/lib/workshops/data";
 import {
-  addDaysISO, attentionList, buildReport, DAY_NAME, DayCell, DayMark, Flag, FlagKind, PatientRow, REASONS, Report, ReportPatient,
+  addDaysISO, attentionList, buildReport, DAY_NAME, DayCell, DayMark, Direction, Flag, FlagKind, PatientRow, REASONS, TreatmentTrend, treatmentTrend, trendFlags, Report, ReportPatient,
 } from "@/lib/attendance/report";
 
-type SortKey = "name" | "rate" | "absent" | "streak" | "late" | "unmarked" | "trend";
+type SortKey = "name" | "rate" | "absent" | "streak" | "late" | "unmarked" | "trend" | "treatment";
 
 // ── period ────────────────────────────────────────────────────────────────────────────────
 
@@ -119,6 +119,9 @@ const EXPLAIN = {
   expected: "ימים צפויים = ימים שהתוכנית של המשתתף פעילה בהם, בתוך תאריכי השהות שלו, לא סגורים ביומן ולא בעתיד.",
   lastPresent: "היום האחרון בתקופה שבו המשתתף סומן נוכח.",
   sessions: "מפגשי סדנה שבהם המשתתף סומן נוכח או נעדר.",
+  treatment: "מגמה לאורך הטיפול, מהיום שהמשתתף התחיל (תאריך תחילת השהות) ועד היום, בלי קשר לתקופה שנבחרה. משווים את החודשיים הראשונים לחודשיים האחרונים. שינוי של 10 נקודות ומעלה = שיפור או החמרה. ״דייקנות״ = איחורים ויציאות מוקדמות מתוך ימי הנוכחות (פחות = שיפור). הפסים: אחוז הנוכחות בכל חודש. ״מוקדם לקבוע״ = פחות משלושה חודשים עם סימונים.",
+  treatmentKpi: "כמה משתתפים השתפרו (▲) וכמה החמירו (▼) בנוכחות, מתחילת הטיפול שלהם ועד היום.",
+  treatmentDetail: "חודש אחר חודש מתחילת הטיפול: אחוז נוכחות, ואחוז הימים עם איחור או יציאה מוקדמת מתוך ימי הנוכחות. ההשוואה היא בין החודשיים הראשונים שיש בהם סימונים לחודשיים האחרונים.",
   print: "הדפסה מרוכזת: עמוד לכל תוכנית, בטבלה צפופה אחת עם הממצאים, בלי גרפים. מדפיס לפי הסינון הנוכחי.",
 };
 const FLAG_EXPLAIN: Record<FlagKind, string> = {
@@ -130,6 +133,7 @@ const FLAG_EXPLAIN: Record<FlagKind, string> = {
   early: "3 יציאות מוקדמות ומעלה בתקופה.",
   weekday: "המשתתף נעדר ב-60% ומעלה מהפעמים באותו יום בשבוע (לפחות 3 פעמים), אף שבשאר הימים הוא מגיע.",
   unmarked: "3 ימי פעילות ומעלה בלי סימון. פער ברישום, לא ממצא טיפולי.",
+  treatment: "השוואה בין החודשיים הראשונים של הטיפול לחודשיים האחרונים: נוכחות שירדה ב-10 נקודות ומעלה, או יותר איחורים ויציאות מוקדמות.",
 };
 
 /** A ⓘ bubble: hover on a computer, tap on a phone. Fixed position, so a scrolling table never clips it. */
@@ -177,6 +181,56 @@ function withRange(s: Saved): Saved {
   return s;
 }
 
+// ── history since the start of treatment ─────────────────────────────────────────────────
+
+/** Day marks (no notes) from `from` until today, for the treatment trend. At most two years back. */
+async function loadHistory(from: string, to: string): Promise<Map<string, DayMark>> {
+  const snap = await getDocs(query(collection(db, "attendance"), where("date", ">=", from), where("date", "<=", to)));
+  const picked = new Map<string, Record<string, unknown>>();
+  snap.forEach(d => {
+    const x = d.data();
+    if (typeof x.patientId !== "string" || typeof x.date !== "string") return;
+    const k = `${x.patientId}_${x.date}`, cur = picked.get(k);
+    if (!cur || String(x.updatedAt ?? "") > String(cur.updatedAt ?? "")) picked.set(k, x);
+  });
+  const out = new Map<string, DayMark>();
+  for (const [k, x] of picked) if (x.status === "present" || x.status === "absent")
+    out.set(k, { status: x.status, late: x.status === "present" && !!x.late, leftEarly: x.status === "present" && !!x.leftEarly });
+  return out;
+}
+
+const DIR: Record<Direction, { label: string; arrow: string; cls: string }> = {
+  better: { label: "שיפור", arrow: "▲", cls: "text-emerald-600" }, worse: { label: "החמרה", arrow: "▼", cls: "text-rose-600" },
+  steady: { label: "יציב", arrow: "●", cls: "text-[var(--foreground)]/60" }, early: { label: "מוקדם לקבוע", arrow: "", cls: "text-[var(--foreground)]/35" },
+};
+const monthLabel = (m: string) => `${Number(m.slice(5))}.${m.slice(2, 4)}`;
+
+/** Monthly attendance as small bars (empty months as a dot): the start of treatment on the right, like the month table. */
+function Spark({ t }: { t: TreatmentTrend }) {
+  const ms = t.months.slice(-18);
+  return (
+    <span className="inline-flex flex-row-reverse items-end gap-[1.5px] h-5" dir="ltr" aria-hidden>
+      {ms.map(m => m.rate === null
+        ? <span key={m.month} className="w-[4px] h-[2px] bg-[var(--foreground)]/15 rounded-sm" />
+        : <span key={m.month} title={`${monthLabel(m.month)}: ${m.rate}%`} className="w-[4px] rounded-sm" style={{ height: `${Math.max(8, m.rate)}%`, background: m.rate < 50 ? "#ef4444" : m.rate < 70 ? "#f59e0b" : "#22c55e" }} />)}
+    </span>
+  );
+}
+
+function TrendCell({ t }: { t?: TreatmentTrend }) {
+  if (!t) return <span className="text-[var(--foreground)]/30">…</span>;
+  const a = DIR[t.attendance.dir], q = DIR[t.punctuality.dir];
+  return (
+    <div className="flex items-center gap-2">
+      {t.months.length > 0 && <Spark t={t} />}
+      <div className="leading-tight text-xs whitespace-nowrap">
+        <div className={`font-bold ${a.cls}`}>{a.arrow} {a.label}{t.attendance.delta !== null && t.attendance.dir !== "steady" ? ` ${Math.abs(t.attendance.delta)}` : ""}</div>
+        {t.punctuality.dir !== "early" && <div className={q.cls}>דייקנות: {q.label}</div>}
+      </div>
+    </div>
+  );
+}
+
 // ── look ──────────────────────────────────────────────────────────────────────────────────
 
 const CELL: Record<DayCell, { bg: string; label: string }> = {
@@ -221,6 +275,21 @@ export default function AttendanceReportPage() {
   }, [from, to]);
   useEffect(() => { load(); }, [load]);
 
+  // The treatment trend needs every mark since the earliest start among the participants (two years at most).
+  const [history, setHistory] = useState<Map<string, DayMark> | null>(null);
+  const histFrom = useMemo(() => {
+    if (!data) return "";
+    const now = new Date(), cap = iso(new Date(now.getFullYear() - 2, now.getMonth(), 1));
+    const first = data.patients.map(p => p.startDate).filter((d): d is string => !!d).sort()[0];
+    return first && first > cap ? first : cap;
+  }, [data]);
+  useEffect(() => {
+    if (!histFrom) return;
+    let live = true;
+    loadHistory(histFrom, todayISO()).then(h => { if (live) setHistory(h); }).catch(() => { if (live) setHistory(new Map()); });
+    return () => { live = false; };
+  }, [histFrom]);
+
   const refs = data?.refs;
   const groupName = useCallback((id: string) => refs?.groups.find(g => g.id === id)?.name || "", [refs]);
   const progName = useCallback((id: string) => refs?.programs.find(p => p.id === id)?.name || "", [refs]);
@@ -234,16 +303,30 @@ export default function AttendanceReportPage() {
     const patients = data.patients.filter(p => (status === "all" || p.active) && (!programId || p.programIds.includes(programId)) && (!groupId || p.groupIds.includes(groupId))
       && (!workerId || p.workerId === workerId) && (!q || p.name.includes(q)));
     const ids = new Set(patients.map(p => p.id));
-    return buildReport({
+    const built = buildReport({
       from, to, today: todayISO(), patients, programs: data.refs.programs, closures: data.closures, days: data.days,
       sessions: data.sessions.filter(s => ids.has(s.patientId)),
     });
-  }, [data, from, to, programId, groupId, workerId, status, search]);
+    if (!history) return built;
+    const order = { high: 0, mid: 1, info: 2 };
+    return {
+      ...built,
+      rows: built.rows.map(r => {
+        const treatment = treatmentTrend(r.patient.id, r.patient.startDate, history, todayISO());
+        return { ...r, treatment, flags: [...r.flags, ...trendFlags(treatment)].sort((a, b) => order[a.level] - order[b.level]) };
+      }),
+    };
+  }, [data, from, to, programId, groupId, workerId, status, search, history]);
+  const trendCount = useMemo(() => (report && history ? {
+    better: report.rows.filter(r => r.treatment?.attendance.dir === "better").length,
+    worse: report.rows.filter(r => r.treatment?.attendance.dir === "worse").length,
+  } : null), [report, history]);
 
   const rows = useMemo(() => {
     if (!report) return [];
     const val = (r: PatientRow): number | string => sort.key === "name" ? r.patient.name : sort.key === "rate" ? r.rate ?? 999 : sort.key === "absent" ? r.absent
-      : sort.key === "streak" ? r.longestStreak : sort.key === "late" ? r.late + r.leftEarly : sort.key === "unmarked" ? r.unmarked : r.trend ?? 999;
+      : sort.key === "streak" ? r.longestStreak : sort.key === "late" ? r.late + r.leftEarly : sort.key === "unmarked" ? r.unmarked
+      : sort.key === "treatment" ? r.treatment?.attendance.delta ?? 999 : r.trend ?? 999;
     return [...report.rows].sort((a, b) => {
       const x = val(a), y = val(b);
       return (typeof x === "string" ? x.localeCompare(y as string, "he") : x - (y as number)) * sort.dir;
@@ -272,12 +355,24 @@ export default function AttendanceReportPage() {
     ], [24, 22, 12, 10]);
     add("דורש תשומת לב", [["שם", "תוכנית · קבוצה", "מטפל/ת", "אחוז נוכחות", "ממצאים"],
       ...attention.map(r => [r.patient.name, where(r.patient), staffName(r.patient.workerId), r.rate ?? "", r.flags.map(f => f.text).join(" | ")])], [20, 26, 16, 12, 70]);
-    add("משתתפים", [["שם", "תוכנית · קבוצה", "מטפל/ת", "ימים צפויים", "נוכח", "נעדר", "לא סומן", "אחוז נוכחות", "מגמה", "רצף ארוך", "רצף נוכחי", "איחורים", "יציאות מוקדמות", "נוכחות אחרונה", ...REASONS, "מפגשי סדנה: נוכח", "מפגשי סדנה: נעדר"],
+    add("משתתפים", [["שם", "תוכנית · קבוצה", "מטפל/ת", "ימים צפויים", "נוכח", "נעדר", "לא סומן", "אחוז נוכחות", "מגמה", "רצף ארוך", "רצף נוכחי", "איחורים", "יציאות מוקדמות", "נוכחות אחרונה", ...REASONS, "מפגשי סדנה: נוכח", "מפגשי סדנה: נעדר", "תחילת טיפול", "נוכחות בתחילת הטיפול %", "נוכחות לאחרונה %", "מגמת נוכחות", "איחור/יציאה בתחילת הטיפול %", "איחור/יציאה לאחרונה %", "מגמת דייקנות"],
       ...rows.map(r => [r.patient.name, where(r.patient), staffName(r.patient.workerId), r.expected, r.present, r.absent, r.unmarked, r.rate ?? "", r.trend ?? "", r.longestStreak, r.currentStreak,
-        r.late, r.leftEarly, r.lastPresent ? fmtFull(r.lastPresent) : "", ...REASONS.map(k => r.reasons[k]), r.sessionsPresent, r.sessionsAbsent])], [20, 26, 16, ...Array(20).fill(11)]);
+        r.late, r.leftEarly, r.lastPresent ? fmtFull(r.lastPresent) : "", ...REASONS.map(k => r.reasons[k]), r.sessionsPresent, r.sessionsAbsent,
+        r.treatment?.since ? fmtFull(r.treatment.since) : "", r.treatment?.attendance.from ?? "", r.treatment?.attendance.to ?? "", r.treatment ? DIR[r.treatment.attendance.dir].label : "",
+        r.treatment?.punctuality.from ?? "", r.treatment?.punctuality.to ?? "", r.treatment ? DIR[r.treatment.punctuality.dir].label : ""])], [20, 26, 16, ...Array(20).fill(11)]);
     const sym: Record<DayCell, string> = { present: "+", absent: "-", unmarked: "?", closed: "סגור", off: "" };
     add("יומן ימים", [["שם", ...report.dates.map(fmt)], ...rows.map(r => [r.patient.name, ...r.cells.map(c => c.cell === "present" ? `+${c.late ? "א" : ""}${c.leftEarly ? "י" : ""}` : c.cell === "absent" && c.note ? `- ${c.note}` : sym[c.cell])]),
       [], ["+ נוכח · א איחור · י יצא מוקדם · - נעדר (והסיבה) · ? יום פעילות ללא סימון"]], [20, ...report.dates.map(() => 6)]);
+    if (rows.some(r => r.treatment?.months.length)) {
+      const months = [...new Set(rows.flatMap(r => r.treatment?.months.map(m => m.month) || []))].sort();
+      const at = (r: PatientRow, k: string, f: (m: NonNullable<PatientRow["treatment"]>["months"][number]) => string | number) => { const m = r.treatment?.months.find(x => x.month === k); return m && m.present + m.absent ? f(m) : ""; };
+      add("מגמת טיפול", [
+        ["נוכחות % לפי חודש, מתחילת הטיפול"], ["שם", "תחילת טיפול", "מגמת נוכחות", "מגמת דייקנות", ...months.map(monthLabel)],
+        ...rows.map(r => [r.patient.name, r.treatment?.since ? fmtFull(r.treatment.since) : "", r.treatment ? DIR[r.treatment.attendance.dir].label : "", r.treatment ? DIR[r.treatment.punctuality.dir].label : "", ...months.map(k => at(r, k, m => m.rate ?? ""))]),
+        [], ["איחורים + יציאות מוקדמות לפי חודש"], ["שם", "", "", "", ...months.map(monthLabel)],
+        ...rows.map(r => [r.patient.name, "", "", "", ...months.map(k => at(r, k, m => m.late + m.leftEarly))]),
+      ], [20, 12, 12, 12, ...months.map(() => 7)]);
+    }
     if (report.byWorkshop.length) add("לפי סדנה", [["סדנה", "משתתפים", "נוכחויות", "היעדרויות", "אחוז"],
       ...report.byWorkshop.map(w => [data.workshopNames.get(w.workshopId) || "סדנה שנמחקה", w.participants, w.present, w.absent, w.rate ?? ""])], [28, 10, 10, 10, 8]);
     wb.Workbook = { Views: [{ RTL: true }] };
@@ -355,13 +450,14 @@ export default function AttendanceReportPage() {
           {!loading && report && (
             <>
               {/* Summary */}
-              <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              <section className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                 {[
                   { label: "אחוז נוכחות", tip: EXPLAIN.rate, value: report.totals.rate === null ? "—" : `${report.totals.rate}%`, cls: rateColor(report.totals.rate), sub: `${report.totals.present} מתוך ${report.totals.present + report.totals.absent} ימים מסומנים` },
                   { label: "משתתפים", tip: EXPLAIN.participants, value: report.rows.length, sub: `${report.dates.length} ימים בתקופה` },
                   { label: "ימי היעדרות", tip: EXPLAIN.absentDays, value: report.totals.absent, sub: `${report.byReason["ללא סיבה"]} בלי סיבה רשומה` },
                   { label: "איחורים / יציאות", tip: EXPLAIN.lateEarly, value: `${report.totals.late} / ${report.totals.leftEarly}` },
                   { label: "דורשים תשומת לב", tip: EXPLAIN.attention, value: attention.length, cls: attention.length ? "text-rose-600" : "", sub: "לפי הממצאים למטה" },
+                  { label: "מגמת טיפול", tip: EXPLAIN.treatmentKpi, value: trendCount ? `${trendCount.better} ▲ · ${trendCount.worse} ▼` : "…", cls: "", sub: "שיפור · החמרה מתחילת הטיפול" },
                   { label: "ימים ללא סימון", tip: EXPLAIN.unmarked, value: report.totals.unmarked, cls: report.totals.unmarked ? "text-amber-600" : "", sub: "ימי פעילות שלא סומנו" },
                 ].map(k => (
                   <div key={k.label} className={`${card} p-3`}>
@@ -427,7 +523,7 @@ export default function AttendanceReportPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead className="bg-[var(--foreground)]/[0.03] text-xs text-[var(--foreground)]/65 text-right">
-                      <tr>{th("name", "שם", EXPLAIN.name)}{th("rate", "נוכחות", EXPLAIN.rate)}{th("absent", "נעדר", EXPLAIN.absent)}{th("streak", "רצף", EXPLAIN.streak)}{th("late", "איחור / יציאה", EXPLAIN.lateCol)}{th("trend", "מגמה", EXPLAIN.trend)}{th("unmarked", "לא סומן", EXPLAIN.unmarkedCol)}<th className="px-2 py-2 font-bold"><Tip text={EXPLAIN.days}>ימים</Tip></th></tr>
+                      <tr>{th("name", "שם", EXPLAIN.name)}{th("rate", "נוכחות", EXPLAIN.rate)}{th("absent", "נעדר", EXPLAIN.absent)}{th("streak", "רצף", EXPLAIN.streak)}{th("late", "איחור / יציאה", EXPLAIN.lateCol)}{th("trend", "מגמה", EXPLAIN.trend)}{th("treatment", "מגמת טיפול", EXPLAIN.treatment)}{th("unmarked", "לא סומן", EXPLAIN.unmarkedCol)}<th className="px-2 py-2 font-bold"><Tip text={EXPLAIN.days}>ימים</Tip></th></tr>
                     </thead>
                     <tbody>
                       {rows.map(r => {
@@ -445,6 +541,7 @@ export default function AttendanceReportPage() {
                               <td className={`px-2 py-2 ${r.currentStreak >= 3 ? "text-rose-600 font-bold" : ""}`}>{r.longestStreak || "—"}{r.currentStreak >= 2 ? <span className="block text-[10px]">עכשיו {r.currentStreak}</span> : null}</td>
                               <td className="px-2 py-2">{r.late} / {r.leftEarly}</td>
                               <td className={`px-2 py-2 font-bold ${r.trend === null ? "text-[var(--foreground)]/30" : r.trend <= -20 ? "text-rose-600" : r.trend >= 10 ? "text-emerald-600" : ""}`}>{r.trend === null ? "—" : `${r.trend > 0 ? "▲" : r.trend < 0 ? "▼" : ""}${Math.abs(r.trend)}`}</td>
+                              <td className="px-2 py-2"><TrendCell t={r.treatment} /></td>
                               <td className={`px-2 py-2 ${r.unmarked ? "text-amber-600 font-bold" : "text-[var(--foreground)]/30"}`}>{r.unmarked}</td>
                               <td className="px-2 py-2">
                                 <div className="flex gap-[2px] flex-wrap max-w-[420px]">
@@ -457,7 +554,7 @@ export default function AttendanceReportPage() {
                             </tr>
                             {isOpen && (
                               <tr className="bg-[var(--foreground)]/[0.02]">
-                                <td colSpan={8} className="px-4 py-3">
+                                <td colSpan={9} className="px-4 py-3">
                                   <PatientDetail r={r} worker={staffName(r.patient.workerId)} />
                                 </td>
                               </tr>
@@ -465,7 +562,7 @@ export default function AttendanceReportPage() {
                           </Fragment>
                         );
                       })}
-                      {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-[var(--foreground)]/50">אין משתתפים לפי הסינון.</td></tr>}
+                      {rows.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--foreground)]/50">אין משתתפים לפי הסינון.</td></tr>}
                     </tbody>
                   </table>
                 </div>
@@ -498,6 +595,42 @@ export default function AttendanceReportPage() {
   );
 }
 
+function TreatmentBlock({ t }: { t: TreatmentTrend }) {
+  const marked = t.months.filter(m => m.present + m.absent > 0);
+  const a = t.attendance, q = t.punctuality;
+  return (
+    <div className="md:col-span-3 border-t border-[var(--border)] pt-3">
+      <div className="font-bold mb-1"><Tip text={EXPLAIN.treatmentDetail}>מגמה לאורך הטיפול{t.since ? ` (מ-${fmtFull(t.since)})` : ""}</Tip></div>
+      {marked.length === 0 ? <p className="text-[var(--foreground)]/50">אין סימוני נוכחות מתחילת הטיפול.</p> : (
+        <>
+          <p className="mb-2">
+            <b>נוכחות:</b> <span className={DIR[a.dir].cls}>{DIR[a.dir].label}</span>{a.from !== null ? ` · בהתחלה ${a.from}% ← לאחרונה ${a.to}%` : ""}
+            {" · "}<b>איחורים ויציאות מוקדמות:</b> <span className={DIR[q.dir].cls}>{DIR[q.dir].label}</span>{q.from !== null ? ` · בהתחלה ${q.from}% מהימים ← לאחרונה ${q.to}%` : ""}
+          </p>
+          <div className="overflow-x-auto">
+            <table className="text-xs border-collapse">
+              <tbody>
+                {[
+                  { label: "חודש", cells: t.months.map(m => monthLabel(m.month)), bold: true },
+                  { label: "נוכחות %", cells: t.months.map(m => (m.rate === null ? "" : `${m.rate}`)) },
+                  { label: "ימים מסומנים", cells: t.months.map(m => (m.present + m.absent ? `${m.present + m.absent}` : "")) },
+                  { label: "איחורים", cells: t.months.map(m => (m.late ? `${m.late}` : m.present ? "0" : "")) },
+                  { label: "יציאות מוקדמות", cells: t.months.map(m => (m.leftEarly ? `${m.leftEarly}` : m.present ? "0" : "")) },
+                ].map(row => (
+                  <tr key={row.label}>
+                    <th className="text-right pl-3 py-0.5 font-semibold whitespace-nowrap">{row.label}</th>
+                    {row.cells.map((c, i) => <td key={i} className={`px-1.5 py-0.5 text-center border-r border-[var(--border)] ${row.bold ? "font-bold" : ""}`}>{c}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function PatientDetail({ r, worker }: { r: PatientRow; worker: string }) {
   const absences = r.cells.filter(c => c.cell === "absent");
   const marks = r.cells.filter(c => c.late || c.leftEarly);
@@ -525,6 +658,7 @@ function PatientDetail({ r, worker }: { r: PatientRow; worker: string }) {
           {!marks.length && <li className="text-[var(--foreground)]/45">אין</li>}
         </ul>
       </div>
+      {r.treatment && <TreatmentBlock t={r.treatment} />}
     </div>
   );
 }
@@ -540,6 +674,12 @@ function FlagChip({ f }: { f: Flag }) {
 // ── print: one compact table per program, landscape, no charts ───────────────────────────
 
 const REASON_SHORT: Record<string, string> = { "חולה": "חולה", "ועדה": "ועדה", "בדיקה": "בדיקה", "ללא אישור": "ל.אישור", "אחר": "אחר", "ללא סיבה": "ל.סיבה" };
+/** "נוכ׳ 62%←85% ▲ · א/י ▼" — the treatment trend in one short cell. */
+function printTrend(t?: TreatmentTrend) {
+  if (!t || t.attendance.dir === "early") return t ? "מוקדם" : "";
+  const a = t.attendance, q = t.punctuality;
+  return `${a.from}%←${a.to}% ${DIR[a.dir].arrow}${q.dir === "better" || q.dir === "worse" ? ` · א/י ${DIR[q.dir].arrow}` : ""}`;
+}
 const DAY_SHORT = ["א", "ב", "ג", "ד", "ה", "ו", "ש"];
 
 function PrintReport({ report, attention, from, to, filterText, programOf, progName, groupName }: {
@@ -571,7 +711,7 @@ function PrintReport({ report, attention, from, to, filterText, programOf, progN
         <b>סה״כ:</b> נוכחות {all.rate ?? "—"}% · {report.rows.length} משתתפים · {all.a} ימי היעדרות · {all.l} איחורים · {all.e} יציאות מוקדמות · {all.u} ימים לא סומנו · <b>{attention.length} דורשים תשומת לב (●)</b>
       </div>
       <div className="mb-2 text-[7.5pt] text-slate-600">
-        % = נוכחות מתוך הימים שסומנו · צפוי = ימי פעילות בתקופה · רצף = הכי הרבה היעדרויות ברציפות (בסוגריים: הרצף הנוכחי) · מגמה = שינוי בנקודות בין חצי התקופה הראשון לשני · ל.סיבה = היעדרות בלי הערה
+        % = נוכחות מתוך הימים שסומנו · צפוי = ימי פעילות בתקופה · רצף = הכי הרבה היעדרויות ברציפות (בסוגריים: הרצף הנוכחי) · מגמה = שינוי בנקודות בין חצי התקופה הראשון לשני · מגמת טיפול = נוכחות בחודשיים הראשונים של הטיפול ← בחודשיים האחרונים, ▲ שיפור ▼ החמרה ● יציב, א/י = איחורים ויציאות · ל.סיבה = היעדרות בלי הערה
       </div>
       {programs.map(([pid, rows]) => {
         const t = sum(rows);
@@ -586,7 +726,7 @@ function PrintReport({ report, attention, from, to, filterText, programOf, progN
             <table className="w-full border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-right">
-                  {["שם", "קבוצה", "צפוי", "נוכח", "נעדר", "לא סומן", "%", "רצף", "איחור/יציאה", "מגמה", "סיבות היעדרות", "ממצאים"].map(h => <th key={h} className={`${cell} font-bold whitespace-nowrap`}>{h}</th>)}
+                  {["שם", "קבוצה", "צפוי", "נוכח", "נעדר", "לא סומן", "%", "רצף", "איחור/יציאה", "מגמה", "מגמת טיפול", "סיבות היעדרות", "ממצאים"].map(h => <th key={h} className={`${cell} font-bold whitespace-nowrap`}>{h}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -602,6 +742,7 @@ function PrintReport({ report, attention, from, to, filterText, programOf, progN
                     <td className={`${cell} text-center`}>{r.longestStreak || ""}{r.currentStreak >= 2 ? ` (${r.currentStreak})` : ""}</td>
                     <td className={`${cell} text-center`}>{r.late || r.leftEarly ? `${r.late}/${r.leftEarly}` : ""}</td>
                     <td className={`${cell} text-center`} dir="ltr">{r.trend === null ? "" : `${r.trend > 0 ? "+" : ""}${r.trend}`}</td>
+                    <td className={`${cell} whitespace-nowrap`}>{printTrend(r.treatment)}</td>
                     <td className={`${cell} whitespace-nowrap`}>{REASONS.filter(k => r.reasons[k]).map(k => `${REASON_SHORT[k]} ${r.reasons[k]}`).join(" · ")}</td>
                     <td className={cell}>{r.flags.filter(f => f.kind !== "unmarked").map(f => f.text).join("; ")}</td>
                   </tr>

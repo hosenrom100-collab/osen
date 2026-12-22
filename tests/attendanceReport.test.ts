@@ -54,3 +54,20 @@ test("absence reasons", () => {
   assert.equal(reasonOf("ועדה רפואית"), "ועדה");
   assert.equal(reasonOf("טיפול שיניים"), "אחר");
 });
+
+test("treatment trend: start of treatment against the last two months, attendance and punctuality", async () => {
+  const { treatmentTrend } = await import("../src/lib/attendance/report");
+  const days = new Map<string, DayMark>();
+  // Jan–Feb: 50% attendance, every other present day late; Apr–May: 90%, no lateness. March has no marks.
+  for (const mon of ["01", "02"]) for (let d = 1; d <= 10; d++) days.set(`a_2026-${mon}-${String(d).padStart(2, "0")}`, d % 2 ? { status: "present", late: d % 4 === 1 } : { status: "absent" });
+  for (const mon of ["04", "05"]) for (let d = 1; d <= 10; d++) days.set(`a_2026-${mon}-${String(d).padStart(2, "0")}`, { status: d === 10 ? "absent" : "present" });
+  days.set("ab_2026-05-01", { status: "absent" }); // another participant whose id starts the same way
+  const t = treatmentTrend("a", "2026-01-01", days, "2026-05-31");
+  assert.equal(t.months.length, 5);
+  assert.equal(t.months[2].rate, null);
+  assert.equal(t.attendance.dir, "better");
+  assert.deepEqual([t.attendance.from, t.attendance.to], [50, 90]);
+  assert.equal(t.punctuality.dir, "better");
+  assert.equal(t.punctuality.to, 0);
+  assert.equal(treatmentTrend("a", "2026-04-01", days, "2026-05-31").attendance.dir, "early");
+});
