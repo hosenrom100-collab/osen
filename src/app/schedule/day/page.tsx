@@ -51,8 +51,15 @@ export default function DaySharePage() {
 
   const closureOf = (d: string) => closures.find(c => c.date === d && (c.programIds.length === 0 || !programId || c.programIds.includes(programId)));
   // One block per day; in a week, days with nothing to show are left out.
+  // Staff on approved absence that day are left off the shared schedule: off each activity card, and so off the team line.
+  const awayOn = (d: string) => absences.filter(a => a.date === d).map(a => a.userId);
   const byDay = dates
-    .map(d => ({ date: d, closure: closureOf(d), list: sessions.filter(s => s.date === d && s.kind !== "moved-away") }))
+    .map(d => {
+      const away = awayOn(d);
+      const list = sessions.filter(s => s.date === d && s.kind !== "moved-away")
+        .map(s => (s.staffIds.some(id => away.includes(id)) ? { ...s, staffIds: s.staffIds.filter(id => !away.includes(id)) } : s));
+      return { date: d, closure: closureOf(d), list };
+    })
     .filter(x => range === "day" || x.list.length > 0 || x.closure);
 
   const roomOf = (id?: string) => refs?.locations.find(l => l.id === id)?.name || "";
@@ -64,8 +71,6 @@ export default function DaySharePage() {
   const customOf = (s: Session) => !!wById.get(s.workshopId)?.participantIds?.length;
   const ownNames = (s: Session) => (customOf(s) && live(s) && !s.fixedBlock ? firstNames(participantsOf(s, wById.get(s.workshopId), patients)) : []);
 
-  // Staff on approved absence that day: left out of the day's team line.
-  const awayOn = (d: string) => absences.filter(a => a.date === d).map(a => a.userId);
 
   const title = [program?.name || "כל התוכניות", group?.name].filter(Boolean).join(" · ");
   const instructorsOf = (d: string) => (refs ? instructorsLine(program ? [program] : refs.programs, d, duties, refs.staff) : undefined);
