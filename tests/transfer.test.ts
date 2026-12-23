@@ -46,3 +46,15 @@ test("taking guests back out of a change document", () => {
   const extra = { ...base, slotId: null, newDate: "2026-10-20", guests: { f1: ["a1"] } };
   assert.deepEqual(withoutGuests(extra, "f1"), { ...base, slotId: null, newDate: "2026-10-20" }); // an extra session is the document itself
 });
+
+test("a participant assigned to a workshop later joins from that date on, on top of the groups", async () => {
+  const { participantsOf } = await import("../src/lib/workshops/people");
+  const pts = [
+    { id: "g", firstName: "ג", lastName: "", programIds: ["p"], groupIds: ["a"] },
+    { id: "x", firstName: "א", lastName: "", programIds: ["p"], groupIds: ["b"] },
+  ];
+  const w = { id: "w", name: "w", programId: "p", groupIds: ["a"], startDate: "2026-01-01", endDate: "2026-12-31", slots: [], staffIds: [], participantIds: [], status: "active" as const, addedParticipants: { x: "2026-06-10" } };
+  const at = (date: string) => ({ date, programId: "p", groupIds: ["a"], hasParticipants: true, fixedBlock: false }) as unknown as Parameters<typeof participantsOf>[0];
+  assert.deepEqual(participantsOf(at("2026-06-03"), w, pts).map(p => p.id), ["g"]);
+  assert.deepEqual(participantsOf(at("2026-06-10"), w, pts).map(p => p.id), ["g", "x"]);
+});

@@ -605,6 +605,9 @@ export default function SchedulePage() {
             daySessions={all.filter(x => x.date === attending.date && x.hasParticipants && !x.fixedBlock && x.kind !== "cancelled" && !!x.changeId)}
             onClose={() => setAttending(null)}
             onChanged={reloadAbsent}
+            programPatients={patients.filter(p => p.programIds.includes(attending.programId) && (!p.endDate || p.endDate >= attending.date))}
+            canAssign={isManager && !!workshopById.get(attending.workshopId)}
+            onAssigned={load}
           />
         )}
 

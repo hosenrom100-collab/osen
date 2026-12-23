@@ -1,5 +1,5 @@
 import { db } from "@/lib/firebase/config";
-import { deleteField, doc, getDoc, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
+import { deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { ParticipantTransfer, Session } from "./types";
 import { withoutGuests } from "./transferCore";
 
@@ -46,4 +46,9 @@ export async function cancelTransfer(fromChangeId: string, t: ParticipantTransfe
     if ((await getDoc(fromRef)).exists()) batch.update(fromRef, { transfer: deleteField() });
   }
   await batch.commit();
+}
+
+/** A participant joins a workshop for good, from `from` (a date) on, on top of its groups or list. Managers only (rules). */
+export async function assignToWorkshop(workshopId: string, patientId: string, from: string, userId?: string) {
+  await updateDoc(doc(db, "workshops", workshopId), { [`addedParticipants.${patientId}`]: from, ...stampOf(userId) });
 }

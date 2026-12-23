@@ -4,8 +4,9 @@ import { guestIdsOf } from "./transferCore";
 
 /**
  * Participants attending a session: the workshop's own list when it has one, otherwise everyone
- * in the session's program (and groups) whose stay covers that date. Plus anyone sent over from a
- * cancelled session of another workshop, for this session only.
+ * in the session's program (and groups) whose stay covers that date; plus anyone assigned to the
+ * workshop later, from their first date on; plus anyone sent over from a cancelled session of
+ * another workshop, for this session only.
  */
 export function participantsOf(s: Session, workshop: Workshop | undefined, patients: PatientLite[]): PatientLite[] {
   if (s.fixedBlock || !s.hasParticipants) return [];
@@ -17,6 +18,15 @@ export function participantsOf(s: Session, workshop: Workshop | undefined, patie
 }
 
 function ownParticipants(s: Session, workshop: Workshop | undefined, patients: PatientLite[]): PatientLite[] {
+  const base = baseParticipants(s, workshop, patients);
+  // Assigned to the workshop later (from the attendance sheet): from their first date on, while their stay lasts.
+  const added = workshop?.addedParticipants;
+  if (!added) return base;
+  const have = new Set(base.map(p => p.id));
+  return [...base, ...patients.filter(p => !have.has(p.id) && !!added[p.id] && added[p.id] <= s.date && (!p.endDate || p.endDate >= s.date))];
+}
+
+function baseParticipants(s: Session, workshop: Workshop | undefined, patients: PatientLite[]): PatientLite[] {
   if (workshop?.participantIds?.length) {
     const ids = new Set(workshop.participantIds);
     return patients.filter(p => ids.has(p.id));

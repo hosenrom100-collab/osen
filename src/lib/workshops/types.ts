@@ -27,6 +27,8 @@ export interface Workshop {
   slots: Slot[];
   staffIds: string[];
   participantIds: string[];
+  /** Joined later, on top of the groups or the list: participant id → the first date they take part. */
+  addedParticipants?: Record<string, string>;
   notes?: string;
   status: "draft" | "active" | "cancelled";
   oneOff?: boolean; // a single event made in the calendar, not a weekly series (older docs: startDate === endDate)

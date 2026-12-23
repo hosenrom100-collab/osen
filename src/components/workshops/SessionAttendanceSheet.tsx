@@ -12,6 +12,7 @@ import {
   loadDayAttendance, loadSessionDay, saveDayEntry, saveSessionEntry, SessionRecord, StoredDay,
 } from "@/lib/attendance/data";
 import type { PatientLite } from "@/lib/workshops/data";
+import { assignToWorkshop } from "@/lib/workshops/transfer";
 import type { Session } from "@/lib/workshops/types";
 
 interface Props {
@@ -22,6 +23,12 @@ interface Props {
   onClose: () => void;
   /** Called after a mark was saved, so the calendar can refresh its counts. */
   onChanged?: () => void;
+  /** Every participant of the session's program: who can be added to this session. */
+  programPatients?: PatientLite[];
+  /** May add someone to the workshop for good (managers: the workshop document is theirs to change). */
+  canAssign?: boolean;
+  /** Called after someone joined the workshop for good, so the calendar reloads its lists. */
+  onAssigned?: () => void;
 }
 
 const UNSET: AttendanceEntry = entryFromDoc(undefined);
@@ -31,7 +38,7 @@ const UNSET: AttendanceEntry = entryFromDoc(undefined);
  * participant's day when it is still empty; someone already marked absent for the day shows as
  * absent here; "everyone came" marks whoever is left in one tap.
  */
-export function SessionAttendanceSheet({ session, participants, daySessions, onClose, onChanged }: Props) {
+export function SessionAttendanceSheet({ session, participants, daySessions, onClose, onChanged, programPatients = [], canAssign = false, onAssigned }: Props) {
   const { user } = useAuth();
   const uid = user?.uid ?? "";
   const sid = session.changeId ?? "";
@@ -41,6 +48,11 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
   const [error, setError] = useState("");
   const [detailFor, setDetailFor] = useState<string | null>(null);
   const [hints, setHints] = useState<Record<string, Hint>>({});
+  // Adding participants: "once" = this session only (marked present), "always" = the workshop from this session on.
+  const [picking, setPicking] = useState(false);
+  const [mode, setMode] = useState<"once" | "always">("once");
+  const [q, setQ] = useState("");
+  const [added, setAdded] = useState<Record<string, "once" | "always">>({});
 
   useEffect(() => {
     let live = true;
@@ -68,10 +80,18 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
   const shown = (pid: string): AttendanceEntry =>
     rows.get(pid) ?? (dayMap.get(pid)?.status === "absent" ? { status: "absent" } : UNSET);
 
-  const people = useMemo(
-    () => [...participants].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "he")),
-    [participants]
-  );
+  // The session's participants, plus program participants added here: those marked in this session are kept on reopening.
+  const people = useMemo(() => {
+    const have = new Set(participants.map(p => p.id));
+    const extra = programPatients.filter(p => !have.has(p.id) && (!!added[p.id] || recs.some(r => r.sessionId === sid && r.patientId === p.id)));
+    return [...participants, ...extra].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "he"));
+  }, [participants, programPatients, added, recs, sid]);
+  const isGuest = (pid: string) => !participants.some(p => p.id === pid) && added[pid] !== "always";
+  const candidates = useMemo(() => {
+    const have = new Set(people.map(p => p.id)), t = q.trim();
+    return programPatients.filter(p => !have.has(p.id) && (!t || `${p.firstName} ${p.lastName}`.includes(t)))
+      .sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "he"));
+  }, [programPatients, people, q]);
   const counts = countEntries(people.map(p => shown(p.id)));
 
   const meta = { changeId: sid, workshopId: session.workshopId, slotId: session.slotId, programId: session.programId, date: session.date };
@@ -116,6 +136,20 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
       console.error(e);
       setRecs(before);
       setError("השמירה נכשלה. נסה שוב.");
+    }
+  };
+
+  const addPerson = async (p: PatientLite) => {
+    setAdded(a => ({ ...a, [p.id]: mode }));
+    setQ("");
+    if (mode === "once") { await commit(p, { status: "present" }, true); return; }
+    try {
+      await assignToWorkshop(session.workshopId, p.id, session.date, uid);
+      onAssigned?.();
+    } catch (e) {
+      console.error(e);
+      setAdded(a => { const c = { ...a }; delete c[p.id]; return c; });
+      setError("השיבוץ הקבוע נכשל. נסה שוב.");
     }
   };
 
@@ -173,9 +207,44 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
       >
         {loading ? (
           <p className="py-10 text-center text-sm text-[var(--muted)]">טוען…</p>
-        ) : people.length === 0 ? (
-          <p className="py-10 text-center text-sm text-[var(--muted)]">אין משתתפים במפגש.</p>
         ) : (
+          <>
+            {programPatients.length > 0 && (
+              <div className="mb-3">
+                {!picking ? (
+                  <button type="button" onClick={() => setPicking(true)} className="h-10 px-3 rounded-xl text-sm font-bold border border-[var(--border)] bg-[var(--fill)] text-[var(--foreground)] cursor-pointer">+ הוספת משתתף מהתוכנית</button>
+                ) : (
+                  <div className="rounded-xl border border-[var(--border)] p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="flex rounded-lg overflow-hidden border border-[var(--border)] text-xs font-bold" role="radiogroup" aria-label="סוג השיבוץ">
+                        <button type="button" role="radio" aria-checked={mode === "once"} onClick={() => setMode("once")}
+                          className={`h-9 px-3 cursor-pointer border-none ${mode === "once" ? "bg-[var(--foreground)] text-[var(--background)]" : "bg-transparent text-[var(--foreground)]"}`}>חד פעמי</button>
+                        {canAssign && (
+                          <button type="button" role="radio" aria-checked={mode === "always"} onClick={() => setMode("always")}
+                            className={`h-9 px-3 cursor-pointer border-none ${mode === "always" ? "bg-[var(--foreground)] text-[var(--background)]" : "bg-transparent text-[var(--foreground)]"}`}>קבוע</button>
+                        )}
+                      </div>
+                      <button type="button" onClick={() => { setPicking(false); setQ(""); }} className="mr-auto text-xs font-semibold text-[var(--muted)] cursor-pointer bg-transparent border-none">סיום</button>
+                    </div>
+                    <p className="text-[12px] text-[var(--muted)]">
+                      {mode === "once" ? "רק למפגש הזה. המשתתף נוסף ומסומן נוכח." : "למפגש הזה ולכל המפגשים הבאים של הפעילות. המשתתף נוסף בלי סימון."}
+                    </p>
+                    <input value={q} onChange={e => setQ(e.target.value)} placeholder="חיפוש משתתף בתוכנית" autoFocus
+                      className="w-full h-10 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm" />
+                    <div className="max-h-48 overflow-y-auto -mx-1">
+                      {candidates.length === 0 ? <p className="text-xs text-[var(--muted)] px-1 py-2">{q ? "אין משתתף בשם הזה בתוכנית." : "כל משתתפי התוכנית כבר ברשימה."}</p>
+                        : candidates.map(p => (
+                          <button key={p.id} type="button" onClick={() => addPerson(p)}
+                            className="w-full text-right px-2 py-2 rounded-lg text-sm hover:bg-[var(--fill)] cursor-pointer bg-transparent border-none text-[var(--foreground)] flex items-center justify-between">
+                            <span>{p.firstName} {p.lastName}</span><span className="text-xs font-bold text-[var(--accent-text,inherit)]">הוסף</span>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {people.length === 0 ? <p className="py-10 text-center text-sm text-[var(--muted)]">אין משתתפים במפגש.</p> : (
           <>
             <p className="text-xs font-semibold text-[var(--muted)] mb-2">
               {counts.present} נוכחים · {counts.absent} נעדרים · {counts.unset} לא סומנו
@@ -196,6 +265,11 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
                       onSaveNote={text => commit(p, { ...(rows.get(p.id) ?? UNSET), note: text || undefined })}
                       onOpenDetails={() => setDetailFor(p.id)}
                     />
+                    {(isGuest(p.id) || added[p.id] === "always") && (
+                      <div className="px-4 pb-1.5 -mt-1 text-[11px] font-semibold text-[var(--muted)]">
+                        {added[p.id] === "always" ? "שובץ קבוע לפעילות מהמפגש הזה" : "נוסף למפגש הזה בלבד"}
+                      </div>
+                    )}
                     {hint && (
                       <div className="px-4 pb-2 -mt-1 flex items-center gap-2 text-[12px] font-semibold text-[var(--muted)]">
                         <span className="min-w-0 truncate">{hint.text}</span>
@@ -226,6 +300,8 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
                 );
               })}
             </div>
+          </>
+            )}
           </>
         )}
       </BottomSheet>
