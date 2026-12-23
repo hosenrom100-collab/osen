@@ -97,7 +97,8 @@ export async function loadPatients(): Promise<PatientLite[]> {
         firstName: String(x.firstName || parts[0] || "").trim(),
         lastName: String(x.lastName || parts.slice(1).join(" ") || "").trim(),
         programIds: x.programIds?.length ? x.programIds : x.programId ? [x.programId] : [],
-        groupIds: x.groupIds || [],
+        // Older records keep the group only in hosenType; the participant form reads it the same way.
+        groupIds: x.groupIds?.length ? x.groupIds : x.hosenType ? [x.hosenType] : [],
         startDate: x.startDate, endDate: x.endDate,
       } as PatientLite;
     });
