@@ -50,5 +50,15 @@ export async function cancelTransfer(fromChangeId: string, t: ParticipantTransfe
 
 /** A participant joins a workshop for good, from `from` (a date) on, on top of its groups or list. Managers only (rules). */
 export async function assignToWorkshop(workshopId: string, patientId: string, from: string, userId?: string) {
-  await updateDoc(doc(db, "workshops", workshopId), { [`addedParticipants.${patientId}`]: from, ...stampOf(userId) });
+  await updateDoc(doc(db, "workshops", workshopId), { [`addedParticipants.${patientId}`]: from, [`addedUntil.${patientId}`]: deleteField(), ...stampOf(userId) });
+}
+
+/**
+ * Ends a permanent assignment from `date` on: earlier sessions keep the participant. Cancelled on (or before)
+ * its first date, it is removed altogether, as if it never was.
+ */
+export async function unassignFromWorkshop(workshopId: string, patientId: string, from: string, date: string, userId?: string) {
+  const ref = doc(db, "workshops", workshopId);
+  if (date <= from) await updateDoc(ref, { [`addedParticipants.${patientId}`]: deleteField(), [`addedUntil.${patientId}`]: deleteField(), ...stampOf(userId) });
+  else await updateDoc(ref, { [`addedUntil.${patientId}`]: date, ...stampOf(userId) });
 }

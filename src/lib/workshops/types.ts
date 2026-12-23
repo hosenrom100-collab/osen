@@ -29,6 +29,8 @@ export interface Workshop {
   participantIds: string[];
   /** Joined later, on top of the groups or the list: participant id → the first date they take part. */
   addedParticipants?: Record<string, string>;
+  /** A permanent assignment that was cancelled: participant id → the first date they no longer take part. */
+  addedUntil?: Record<string, string>;
   notes?: string;
   status: "draft" | "active" | "cancelled";
   oneOff?: boolean; // a single event made in the calendar, not a weekly series (older docs: startDate === endDate)

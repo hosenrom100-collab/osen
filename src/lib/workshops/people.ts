@@ -20,10 +20,15 @@ export function participantsOf(s: Session, workshop: Workshop | undefined, patie
 function ownParticipants(s: Session, workshop: Workshop | undefined, patients: PatientLite[]): PatientLite[] {
   const base = baseParticipants(s, workshop, patients);
   // Assigned to the workshop later (from the attendance sheet): from their first date on, while their stay lasts.
-  const added = workshop?.addedParticipants;
-  if (!added) return base;
+  if (!workshop?.addedParticipants) return base;
   const have = new Set(base.map(p => p.id));
-  return [...base, ...patients.filter(p => !have.has(p.id) && !!added[p.id] && added[p.id] <= s.date && (!p.endDate || p.endDate >= s.date))];
+  return [...base, ...patients.filter(p => !have.has(p.id) && assignedOn(workshop, p.id, s.date) && (!p.endDate || p.endDate >= s.date))];
+}
+
+/** Is the participant assigned to the workshop for good on that date (from their first date, until a cancellation)? */
+export function assignedOn(workshop: Workshop | undefined, patientId: string, date: string): boolean {
+  const from = workshop?.addedParticipants?.[patientId], until = workshop?.addedUntil?.[patientId];
+  return !!from && from <= date && (!until || date < until);
 }
 
 function baseParticipants(s: Session, workshop: Workshop | undefined, patients: PatientLite[]): PatientLite[] {

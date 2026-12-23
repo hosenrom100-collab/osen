@@ -58,3 +58,12 @@ test("a participant assigned to a workshop later joins from that date on, on top
   assert.deepEqual(participantsOf(at("2026-06-03"), w, pts).map(p => p.id), ["g"]);
   assert.deepEqual(participantsOf(at("2026-06-10"), w, pts).map(p => p.id), ["g", "x"]);
 });
+
+test("a cancelled permanent assignment keeps earlier sessions and drops later ones", async () => {
+  const { assignedOn } = await import("../src/lib/workshops/people");
+  const w = { addedParticipants: { x: "2026-06-10" }, addedUntil: { x: "2026-07-01" } } as unknown as Workshop;
+  assert.equal(assignedOn(w, "x", "2026-06-09"), false);
+  assert.equal(assignedOn(w, "x", "2026-06-24"), true);
+  assert.equal(assignedOn(w, "x", "2026-07-01"), false);
+  assert.equal(assignedOn(w, "y", "2026-06-24"), false);
+});

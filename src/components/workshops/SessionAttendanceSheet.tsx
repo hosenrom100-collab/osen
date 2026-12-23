@@ -12,7 +12,7 @@ import {
   loadDayAttendance, loadSessionDay, saveDayEntry, saveSessionEntry, SessionRecord, StoredDay,
 } from "@/lib/attendance/data";
 import type { PatientLite } from "@/lib/workshops/data";
-import { assignToWorkshop } from "@/lib/workshops/transfer";
+import { assignToWorkshop, unassignFromWorkshop } from "@/lib/workshops/transfer";
 import type { Session } from "@/lib/workshops/types";
 
 interface Props {
@@ -27,8 +27,10 @@ interface Props {
   programPatients?: PatientLite[];
   /** May add someone to the workshop for good (managers: the workshop document is theirs to change). */
   canAssign?: boolean;
-  /** Called after someone joined the workshop for good, so the calendar reloads its lists. */
+  /** Called after someone joined or left the workshop for good, so the calendar reloads its lists. */
   onAssigned?: () => void;
+  /** Participants assigned to the workshop for good on this session's date: participant id → first date. */
+  assigned?: Record<string, string>;
 }
 
 const UNSET: AttendanceEntry = entryFromDoc(undefined);
@@ -38,7 +40,7 @@ const UNSET: AttendanceEntry = entryFromDoc(undefined);
  * participant's day when it is still empty; someone already marked absent for the day shows as
  * absent here; "everyone came" marks whoever is left in one tap.
  */
-export function SessionAttendanceSheet({ session, participants, daySessions, onClose, onChanged, programPatients = [], canAssign = false, onAssigned }: Props) {
+export function SessionAttendanceSheet({ session, participants, daySessions, onClose, onChanged, programPatients = [], canAssign = false, onAssigned, assigned = {} }: Props) {
   const { user } = useAuth();
   const uid = user?.uid ?? "";
   const sid = session.changeId ?? "";
@@ -153,6 +155,22 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
     }
   };
 
+  // Ends a permanent assignment from this session on (earlier sessions keep the participant).
+  const [unassigned, setUnassigned] = useState<string[]>([]);
+  const fromOf = (pid: string) => assigned[pid] || (added[pid] === "always" ? session.date : "");
+  const unassign = async (p: PatientLite) => {
+    try {
+      await unassignFromWorkshop(session.workshopId, p.id, fromOf(p.id), session.date, uid);
+      setUnassigned(u => [...u, p.id]);
+      setAdded(a => { const c = { ...a }; delete c[p.id]; return c; });
+      onAssigned?.();
+    } catch (e) {
+      console.error(e);
+      setError("ביטול השיבוץ נכשל. נסה שוב.");
+    }
+  };
+  const permanent = (pid: string) => !unassigned.includes(pid) && (added[pid] === "always" || !!assigned[pid]);
+
   const toggle = (p: PatientLite, status: "present" | "absent") => {
     const cur = rows.get(p.id) ?? UNSET;
     const next = cur.status === status ? "unset" : status;
@@ -265,9 +283,14 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
                       onSaveNote={text => commit(p, { ...(rows.get(p.id) ?? UNSET), note: text || undefined })}
                       onOpenDetails={() => setDetailFor(p.id)}
                     />
-                    {(isGuest(p.id) || added[p.id] === "always") && (
+                    {permanent(p.id) ? (
+                      <div className="px-4 pb-1.5 -mt-1 flex items-center gap-2 text-[11px] font-semibold text-[var(--muted)]">
+                        <span>שובץ קבוע לפעילות{fromOf(p.id) === session.date ? " מהמפגש הזה" : ` מ-${Number(fromOf(p.id).slice(8))}.${Number(fromOf(p.id).slice(5, 7))}`}</span>
+                        {canAssign && <button type="button" onClick={() => unassign(p)} className="h-7 px-2 rounded-lg border border-[var(--border)] bg-transparent text-[11px] font-bold text-rose-600 cursor-pointer">בטל שיבוץ קבוע</button>}
+                      </div>
+                    ) : (isGuest(p.id) || unassigned.includes(p.id)) && (
                       <div className="px-4 pb-1.5 -mt-1 text-[11px] font-semibold text-[var(--muted)]">
-                        {added[p.id] === "always" ? "שובץ קבוע לפעילות מהמפגש הזה" : "נוסף למפגש הזה בלבד"}
+                        {unassigned.includes(p.id) ? "השיבוץ הקבוע בוטל מהמפגש הזה" : "נוסף למפגש הזה בלבד"}
                       </div>
                     )}
                     {hint && (
