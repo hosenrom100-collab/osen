@@ -34,7 +34,7 @@ export default function DaySharePage() {
   const sharing = useRef(false); // one image per tap, even if the button is pressed twice
   // A day, or the Sunday-to-Saturday week that contains it.
   const dates = useMemo(() => (range === "day" ? [date] : weekDates(weekStartOf(parseISO(date)))), [date, range]);
-  const { refs, workshops, closures, patients, duties, sessions: built, loading } = useScheduleData(dates);
+  const { refs, workshops, closures, patients, duties, absences, sessions: built, loading } = useScheduleData(dates);
 
   const program = refs?.programs.find(p => p.id === programId);
   const programGroups = useMemo(() => refs?.groups.filter(g => g.programId === programId) || [], [refs, programId]);
@@ -64,18 +64,8 @@ export default function DaySharePage() {
   const customOf = (s: Session) => !!wById.get(s.workshopId)?.participantIds?.length;
   const ownNames = (s: Session) => (customOf(s) && live(s) && !s.fixedBlock ? firstNames(participantsOf(s, wById.get(s.workshopId), patients)) : []);
 
-  // Participants of the day, by group (first names only).
-  const attendees = useMemo(() => {
-    const seen = new Map<string, (typeof patients)[number]>();
-    sessions.filter(s => live(s) && !s.fixedBlock && !customOf(s)).forEach(s => participantsOf(s, wById.get(s.workshopId), patients).forEach(p => seen.set(p.id, p)));
-    const all = [...seen.values()];
-    if (!programGroups.length || group) return [{ label: group?.name || "", names: firstNames(all) }].filter(x => x.names.length);
-    const out = programGroups.map(g => ({ label: g.name, names: firstNames(all.filter(p => p.groupIds.includes(g.id))) })).filter(x => x.names.length);
-    const loose = all.filter(p => !p.groupIds.some(id => programGroups.some(g => g.id === id)));
-    if (loose.length) out.push({ label: "", names: firstNames(loose) });
-    return out;
-  }, [sessions, patients, wById, programGroups, group]);
-  const total = attendees.reduce((n, g) => n + g.names.length, 0);
+  // Staff on approved absence that day: left out of the day's team line.
+  const awayOn = (d: string) => absences.filter(a => a.date === d).map(a => a.userId);
 
   const title = [program?.name || "כל התוכניות", group?.name].filter(Boolean).join(" · ");
   const instructorsOf = (d: string) => (refs ? instructorsLine(program ? [program] : refs.programs, d, duties, refs.staff) : undefined);
@@ -114,10 +104,6 @@ export default function DaySharePage() {
         });
       } else shown.forEach(s => line(s, false));
     });
-    if (withNames && total) {
-      lines.push("", `*משתתפים (${total})*`);
-      attendees.forEach(g => lines.push(`${g.label ? `${g.label}: ` : ""}${g.names.join(", ")}`));
-    }
     return lines.join("\n");
   };
 
@@ -211,18 +197,8 @@ export default function DaySharePage() {
             <BoardHeading title={title} sub={headTitle} />
             <ScheduleBoard staff={refs.staff} locations={refs.locations} groupOrder={programGroups.map(g => g.id)}
               namesOf={withNames ? ownNames : undefined}
-              days={byDay.map(day => ({ date: day.date, closure: day.closure, sessions: day.list.filter(s => withStaffEvents || s.audience !== "staff"), notes: day.closure ? [] : [instructorsOf(day.date) || ""] }))}
+              days={byDay.map(day => ({ date: day.date, closure: day.closure, sessions: day.list.filter(s => withStaffEvents || s.audience !== "staff"), notes: day.closure ? [] : [instructorsOf(day.date) || ""], away: awayOn(day.date) }))}
               empty={`אין פעילות מתוכננת ${range === "week" ? "בשבוע זה" : "ליום זה"}.`} />
-            {withNames && total > 0 && (
-              <div style={{ padding: "4px 6px 0", marginTop: 12 }}>
-                <div style={{ fontWeight: 800, fontSize: 14, margin: "8px 0 6px", color: BOARD.BLUE_INK }}>משתתפים ({total})</div>
-                {attendees.map((g, i) => (
-                  <div key={i} style={{ fontSize: 14, lineHeight: 1.6, marginBottom: 4 }}>
-                    {g.label && <span style={{ fontWeight: 700 }}>{g.label}: </span>}{g.names.join(", ")}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
           </div>
 

@@ -31,6 +31,8 @@ export interface BoardDay {
   closure?: { reason?: string } | null;
   /** Extra footer lines under the team (e.g. the duty instructor). */
   notes?: string[];
+  /** Staff ids on approved absence that day: not listed in the day's team. */
+  away?: string[];
 }
 
 interface Props {
@@ -126,7 +128,8 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
       <div className={`grid gap-3 items-start ${cols} print:[grid-template-columns:var(--cols-print)]`}
         style={{ "--cols": `repeat(${n}, minmax(0, 1fr))`, "--cols-scroll": `repeat(${n}, minmax(340px, 1fr))`, "--cols-print": `repeat(${Math.min(n, 3)}, minmax(0, 1fr))` } as CSSProperties}>
         {days.map(day => {
-          const team = [...new Set(day.sessions.filter(s => s.kind !== "cancelled" && !s.fixedBlock).flatMap(staffNames))];
+          const team = [...new Set(day.sessions.filter(s => s.kind !== "cancelled" && !s.fixedBlock)
+            .flatMap(s => staffNames({ ...s, staffIds: s.staffIds.filter(id => !day.away?.includes(id)) })))];
           const breakfast = [...new Set(day.sessions.flatMap(s => s.duty || []))];
           const notes = (day.notes || []).filter(Boolean);
           const isToday = today === day.date;
