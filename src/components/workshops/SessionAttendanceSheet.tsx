@@ -13,24 +13,24 @@ import {
 } from "@/lib/attendance/data";
 import type { PatientLite } from "@/lib/workshops/data";
 import { assignToWorkshop, unassignFromWorkshop } from "@/lib/workshops/transfer";
-import type { Session } from "@/lib/workshops/types";
+import type { Session, Workshop } from "@/lib/workshops/types";
+import { assignedOn, participantsOf } from "@/lib/workshops/people";
 
 interface Props {
   session: Session;
-  participants: PatientLite[];
+  /** The session's workshop (its own list and permanent assignments). */
+  workshop?: Workshop;
+  /** Every active participant: the session's list is worked out from them, and added ones are picked from them. */
+  patients: PatientLite[];
   /** Every session of the same day that has participants (for the late / early-leave suggestions). */
   daySessions: Session[];
   onClose: () => void;
   /** Called after a mark was saved, so the calendar can refresh its counts. */
   onChanged?: () => void;
-  /** Every participant of the session's program: who can be added to this session. */
-  programPatients?: PatientLite[];
   /** May add someone to the workshop for good (managers: the workshop document is theirs to change). */
   canAssign?: boolean;
   /** Called after someone joined or left the workshop for good, so the calendar reloads its lists. */
   onAssigned?: () => void;
-  /** Participants assigned to the workshop for good on this session's date: participant id → first date. */
-  assigned?: Record<string, string>;
 }
 
 const UNSET: AttendanceEntry = entryFromDoc(undefined);
@@ -40,7 +40,11 @@ const UNSET: AttendanceEntry = entryFromDoc(undefined);
  * participant's day when it is still empty; someone already marked absent for the day shows as
  * absent here; "everyone came" marks whoever is left in one tap.
  */
-export function SessionAttendanceSheet({ session, participants, daySessions, onClose, onChanged, programPatients = [], canAssign = false, onAssigned, assigned = {} }: Props) {
+export function SessionAttendanceSheet({ session, workshop, patients, daySessions, onClose, onChanged, canAssign = false, onAssigned }: Props) {
+  // Worked out here, so the calendar and the home screen open exactly the same sheet.
+  const participants = useMemo(() => participantsOf(session, workshop, patients), [session, workshop, patients]);
+  const assigned = useMemo(() => Object.fromEntries(Object.entries(workshop?.addedParticipants || {})
+    .filter(([pid]) => assignedOn(workshop, pid, session.date))), [workshop, session.date]);
   const { user } = useAuth();
   const uid = user?.uid ?? "";
   const sid = session.changeId ?? "";
@@ -85,15 +89,19 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
   // The session's participants, plus program participants added here: those marked in this session are kept on reopening.
   const people = useMemo(() => {
     const have = new Set(participants.map(p => p.id));
-    const extra = programPatients.filter(p => !have.has(p.id) && (!!added[p.id] || recs.some(r => r.sessionId === sid && r.patientId === p.id)));
+    const extra = patients.filter(p => !have.has(p.id) && (!!added[p.id] || recs.some(r => r.sessionId === sid && r.patientId === p.id)));
     return [...participants, ...extra].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "he"));
-  }, [participants, programPatients, added, recs, sid]);
+  }, [participants, patients, added, recs, sid]);
   const isGuest = (pid: string) => !participants.some(p => p.id === pid) && added[pid] !== "always";
+  // Who can be added: the program's participants; while searching, also matching participants of other programs.
   const candidates = useMemo(() => {
     const have = new Set(people.map(p => p.id)), t = q.trim();
-    return programPatients.filter(p => !have.has(p.id) && (!t || `${p.firstName} ${p.lastName}`.includes(t)))
-      .sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "he"));
-  }, [programPatients, people, q]);
+    const byName = (a: PatientLite, b: PatientLite) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "he");
+    const match = (p: PatientLite) => !have.has(p.id) && (!t || `${p.firstName} ${p.lastName}`.includes(t));
+    const mine = patients.filter(p => p.programIds.includes(session.programId) && match(p)).sort(byName);
+    const others = t ? patients.filter(p => !p.programIds.includes(session.programId) && match(p)).sort(byName) : [];
+    return { mine, others };
+  }, [patients, people, q, session.programId]);
   const counts = countEntries(people.map(p => shown(p.id)));
 
   const meta = { changeId: sid, workshopId: session.workshopId, slotId: session.slotId, programId: session.programId, date: session.date };
@@ -227,7 +235,7 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
           <p className="py-10 text-center text-sm text-[var(--muted)]">טוען…</p>
         ) : (
           <>
-            {programPatients.length > 0 && (
+            {patients.length > 0 && (
               <div className="mb-3">
                 {!picking ? (
                   <button type="button" onClick={() => setPicking(true)} className="h-10 px-3 rounded-xl text-sm font-bold border border-[var(--border)] bg-[var(--fill)] text-[var(--foreground)] cursor-pointer">+ הוספת משתתף מהתוכנית</button>
@@ -247,15 +255,18 @@ export function SessionAttendanceSheet({ session, participants, daySessions, onC
                     <p className="text-[12px] text-[var(--muted)]">
                       {mode === "once" ? "רק למפגש הזה. המשתתף נוסף ומסומן נוכח." : "למפגש הזה ולכל המפגשים הבאים של הפעילות. המשתתף נוסף בלי סימון."}
                     </p>
-                    <input value={q} onChange={e => setQ(e.target.value)} placeholder="חיפוש משתתף בתוכנית" autoFocus
+                    <input value={q} onChange={e => setQ(e.target.value)} placeholder="חיפוש משתתף" autoFocus
                       className="w-full h-10 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm" />
                     <div className="max-h-48 overflow-y-auto -mx-1">
-                      {candidates.length === 0 ? <p className="text-xs text-[var(--muted)] px-1 py-2">{q ? "אין משתתף בשם הזה בתוכנית." : "כל משתתפי התוכנית כבר ברשימה."}</p>
-                        : candidates.map(p => (
-                          <button key={p.id} type="button" onClick={() => addPerson(p)}
-                            className="w-full text-right px-2 py-2 rounded-lg text-sm hover:bg-[var(--fill)] cursor-pointer bg-transparent border-none text-[var(--foreground)] flex items-center justify-between">
-                            <span>{p.firstName} {p.lastName}</span><span className="text-xs font-bold text-[var(--accent-text,inherit)]">הוסף</span>
-                          </button>
+                      {candidates.mine.length + candidates.others.length === 0 ? <p className="text-xs text-[var(--muted)] px-1 py-2">{q ? "לא נמצא משתתף פעיל בשם הזה." : "כל משתתפי התוכנית כבר ברשימה."}</p>
+                        : [...candidates.mine, ...candidates.others].map((p, i) => (
+                          <div key={p.id}>
+                            {i === candidates.mine.length && <div className="text-[11px] font-bold text-[var(--muted)] px-2 pt-2 pb-1">מתוכניות אחרות</div>}
+                            <button type="button" onClick={() => addPerson(p)}
+                              className="w-full text-right px-2 py-2 rounded-lg text-sm hover:bg-[var(--fill)] cursor-pointer bg-transparent border-none text-[var(--foreground)] flex items-center justify-between">
+                              <span>{p.firstName} {p.lastName}</span><span className="text-xs font-bold text-[var(--accent-text,inherit)]">הוסף</span>
+                            </button>
+                          </div>
                         ))}
                     </div>
                   </div>

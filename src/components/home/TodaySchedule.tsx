@@ -32,7 +32,7 @@ export function TodaySchedule() {
   const [offset, setOffset] = useState(0);
   const date = toISO(addDays(new Date(), offset));
   const dates = useMemo(() => [date], [date]);
-  const { refs, workshops, closures, absences, patients, duties, sessions: built, loading } = useScheduleData(dates);
+  const { refs, workshops, closures, absences, patients, duties, sessions: built, loading, reload } = useScheduleData(dates);
   // Participants marked away (in the session or for the whole day), same as the full calendar.
   const { reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMark);
   const [pref, setPref] = useState<Pref>(EMPTY);
@@ -123,11 +123,14 @@ export function TodaySchedule() {
       {attending && (
         <SessionAttendanceSheet
           key={attending.changeId}
-          session={attending}
-          participants={participantsOf(attending, wById.get(attending.workshopId), patients)}
+          session={sessions.find(x => x.id === attending.id) ?? attending}
+          workshop={wById.get(attending.workshopId)}
+          patients={patients}
           daySessions={sessions.filter(x => x.hasParticipants && !x.fixedBlock && x.kind !== "cancelled" && !!x.changeId)}
           onClose={() => setAttending(null)}
           onChanged={reloadAbsent}
+          canAssign={isManager && !!wById.get(attending.workshopId)}
+          onAssigned={reload}
         />
       )}
     </section>

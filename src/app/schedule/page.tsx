@@ -22,7 +22,7 @@ import { BOARD, BoardHeading, ScheduleBoard } from "@/components/workshops/Sched
 import { clashesAt, findConflicts } from "@/lib/workshops/conflicts";
 import { notifyStaff, Refs } from "@/lib/workshops/data";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
-import { assignedOn, firstNames, participantsOf } from "@/lib/workshops/people";
+import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { transferTargets } from "@/lib/workshops/transferCore";
 import { groupHue, hueStyle, programHue, programShort, sessionHue } from "@/lib/workshops/colors";
 import { ActivityTypesDialog } from "@/components/workshops/ActivityTypesDialog";
@@ -600,16 +600,14 @@ export default function SchedulePage() {
         {attending && (
           <SessionAttendanceSheet
             key={attending.changeId}
-            session={attending}
-            participants={participantsOf(attending, workshopById.get(attending.workshopId), patients)}
+            session={all.find(x => x.id === attending.id) ?? attending}
+            workshop={workshopById.get(attending.workshopId)}
+            patients={patients}
             daySessions={all.filter(x => x.date === attending.date && x.hasParticipants && !x.fixedBlock && x.kind !== "cancelled" && !!x.changeId)}
             onClose={() => setAttending(null)}
             onChanged={reloadAbsent}
-            programPatients={patients.filter(p => p.programIds.includes(attending.programId) && (!p.endDate || p.endDate >= attending.date))}
             canAssign={isManager && !!workshopById.get(attending.workshopId)}
             onAssigned={load}
-            assigned={Object.fromEntries(Object.entries(workshopById.get(attending.workshopId)?.addedParticipants || {})
-              .filter(([pid]) => assignedOn(workshopById.get(attending.workshopId), pid, attending.date)))}
           />
         )}
 
