@@ -314,3 +314,23 @@ test("external facilitators live in settings/facilitators: managers write, staff
   await assertFails(setDoc(doc(as("staff"), "settings", "facilitators"), f));
   await assertSucceeds(getDoc(doc(as("staff"), "settings", "facilitators")));
 });
+
+test("food duty: any staff member sets it, participants cannot touch or read it", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "users", "guide"), { role: "instructor", roles: ["instructor"] });
+    await setDoc(doc(ctx.firestore(), "users", "participant"), { role: "patient", roles: ["patient"], patientId: "p1" });
+  });
+  const ref = (uid: string, id = "g1_2026-10-18") => doc(as(uid), "food_duties", id);
+  const duty = (uid: string, over: Record<string, unknown> = {}) =>
+    ({ groupId: "g1", programId: "prog1", weekStart: "2026-10-18", patientIds: ["p1", "p2"], swaps: {}, updatedAt: new Date(), updatedBy: uid, ...over });
+  await assertSucceeds(setDoc(ref("guide"), duty("guide")));
+  await assertSucceeds(setDoc(ref("staff"), { swaps: { "2026-10-19": { p1: "p3" } }, updatedBy: "staff" }, { merge: true }));
+  await assertSucceeds(getDoc(ref("guide")));
+  await assertFails(getDoc(ref("participant")));
+  await assertFails(setDoc(ref("participant"), duty("participant")));
+  await assertFails(setDoc(ref("guide", "g2_2026-10-18"), duty("guide"))); // the id must match the content
+  await assertFails(setDoc(ref("guide"), duty("staff"))); // under someone else's name
+  await assertFails(setDoc(ref("guide"), duty("guide", { extra: 1 })));
+  await assertFails(deleteDoc(ref("participant")));
+  await assertSucceeds(deleteDoc(ref("guide")));
+});

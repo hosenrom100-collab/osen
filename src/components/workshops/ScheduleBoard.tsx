@@ -3,7 +3,7 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { DAY_FULL, Session } from "@/lib/workshops/types";
 import { dayOf, shortDate } from "@/lib/workshops/dates";
-import { dutyText, isBreakfast } from "@/lib/workshops/duties";
+import { FOOD_NOTE, FoodLine, joinNames } from "@/lib/workshops/foodDuty";
 import { hm, rowsOf } from "@/lib/workshops/boardRows";
 
 // The לוז board: a blue-framed card per day, a time column, parallel items as small cards side by side,
@@ -13,6 +13,7 @@ export const BOARD = {
   INK: "#1f2937", SOFT: "#6b7280", BLUE: "#1e40af", BLUE_INK: "#1e3a8a", FRAME: "#93c5fd", ROW_LINE: "#dbe7f7",
   ROW_BG: "#f6f9fe", BAND_BG: "#eef3fb", QUIET_BG: "#f3f4f6", MINI_LINE: "#bfd4ee", STAFF: "#9a3412", ROOM: "#15803d",
   FOOT_BG: "#fff7ed", FOOT_LINE: "#fdba74", PICK: "#2563eb",
+  FOOD_BG: "#fef3c7", FOOD_LINE: "#f59e0b", FOOD_INK: "#78350f",
 };
 const C = BOARD;
 // Print the blue headers and tinted rows as they are on screen (browsers drop backgrounds by default).
@@ -31,6 +32,8 @@ export interface BoardDay {
   closure?: { reason?: string } | null;
   /** Extra footer lines under the team (e.g. the duty instructor). */
   notes?: string[];
+  /** Who is on food duty that day, per group: a strip under the day's header. */
+  food?: FoodLine[];
   /** Staff ids on approved absence that day: not listed in the day's team. */
   away?: string[];
 }
@@ -56,12 +59,14 @@ interface Props {
   onDay?: (date: string) => void;
   /** Something to put at the end of a day's header (e.g. an add button). */
   dayAction?: (date: string) => ReactNode;
+  /** Opens a group's food duty; also shows a prompt (never on paper) where nobody is set yet. */
+  onFood?: (unitId: string, date: string) => void;
   /** Lets wide weeks scroll sideways on a computer instead of squeezing the days. */
   scroll?: boolean;
   empty?: string;
 }
 
-export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf, onOpen, onHover, canOpen = () => true, selectedId, today, onDay, dayAction, scroll, empty = "אין פעילות מתוכננת." }: Props) {
+export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf, onOpen, onHover, canOpen = () => true, selectedId, today, onDay, dayAction, onFood, scroll, empty = "אין פעילות מתוכננת." }: Props) {
   const roomOf = (id?: string) => (id ? locations.find(l => l.id === id)?.name || "" : "");
   const staffNames = (s: Session) => s.staffIds.map(id => staff.find(p => p.id === id)?.name || "").filter(Boolean).map(n => n.split(" ")[0]);
   const groupRank = (s: Session) => (s.groupIds.length === 1 ? groupOrder.indexOf(s.groupIds[0]) : -1);
@@ -130,7 +135,8 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
         {days.map(day => {
           const team = [...new Set(day.sessions.filter(s => s.kind !== "cancelled" && !s.fixedBlock)
             .flatMap(s => staffNames({ ...s, staffIds: s.staffIds.filter(id => !day.away?.includes(id)) })))];
-          const breakfast = [...new Set(day.sessions.flatMap(s => s.duty || []))];
+          const food = day.closure ? [] : (day.food || []).filter(l => l.names.length || onFood);
+          const foodSet = food.some(l => l.names.length);
           const notes = (day.notes || []).filter(Boolean);
           const isToday = today === day.date;
           return (
@@ -143,12 +149,30 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
                 </div>
                 {dayAction?.(day.date)}
               </div>
+              {food.length > 0 && (
+                <div className={foodSet ? undefined : "no-print"} style={{ background: foodSet ? C.FOOD_BG : "#ffffff", borderBottom: `2px solid ${foodSet ? C.FOOD_LINE : C.ROW_LINE}`, padding: "8px 12px", lineHeight: 1.5 }}>
+                  {food.map(l => {
+                    const open = onFood && (() => onFood(l.unitId, day.date));
+                    return (
+                      <div key={l.unitId} className={l.names.length ? undefined : "no-print"} {...(open ? {
+                        role: "button", tabIndex: 0, title: "עדכון תורני האוכל", onClick: open,
+                        onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } },
+                      } : {})} style={{ cursor: open ? "pointer" : undefined }}>
+                        {l.names.length > 0
+                          ? <><span style={{ fontSize: 14, color: C.FOOD_INK }}>🍽️ תורני האוכל{l.label ? ` · ${l.label}` : ""}: </span><span style={{ fontWeight: 800, fontSize: 17 }}>{joinNames(l.names)}</span></>
+                          : <span style={{ fontSize: 13, color: C.SOFT, textDecoration: "underline" }}>קביעת תורני אוכל{l.label ? ` · ${l.label}` : ""}</span>}
+                      </div>
+                    );
+                  })}
+                  {foodSet && <div style={{ fontSize: 12.5, color: C.FOOD_INK, marginTop: 2 }}>{FOOD_NOTE}</div>}
+                </div>
+              )}
               {day.closure && <div style={{ padding: 12, background: C.QUIET_BG, fontWeight: 700 }}>{day.closure.reason || "אין פעילות"}</div>}
               {!day.closure && !day.sessions.length && <div style={{ padding: 12, color: C.SOFT, fontSize: 14 }}>אין פעילות</div>}
               {rowsOf(day.sessions).map((row, i) => {
                 const one = row.items.length === 1 ? row.items[0] : undefined;
                 const cards = one ? [] : [...row.items].sort((a, b) => groupRank(a) - groupRank(b) || a.start.localeCompare(b.start));
-                const quiet = !!one?.band && !one.duty && !isBreakfast(one);
+                const quiet = !!one?.band;
                 // A meal / break / transport comes from the program's schedule settings, not from the activities.
                 const fixedHint = one?.fixedBlock ? `${one.workshopName}: קבוע בהגדרות הלוז של התוכנית${onOpen && canOpen(one) ? " · לחיצה לעריכה" : ""}` : undefined;
                 return (
@@ -166,11 +190,10 @@ export function ScheduleBoard({ days, staff, locations, groupOrder = [], namesOf
                   </div>
                 );
               })}
-              {(team.length > 0 || notes.length > 0 || breakfast.length > 0) && (
+              {(team.length > 0 || notes.length > 0) && (
                 <div style={{ borderTop: `3px solid ${C.FOOT_LINE}`, background: C.FOOT_BG, padding: "8px 12px", fontSize: 14, lineHeight: 1.6 }}>
                   {team.length > 0 && <div><span style={{ fontWeight: 800, color: C.STAFF }}>צוות: </span>{team.join(", ")}</div>}
                   {notes.map((t, i) => <div key={i}>{t}</div>)}
-                  {breakfast.length > 0 && <div>{dutyText(breakfast)}</div>}
                 </div>
               )}
             </div>

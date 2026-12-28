@@ -11,7 +11,8 @@ import { firstNames, participantsOf } from "@/lib/workshops/people";
 import { dayOf, shortDate, toISO, weekDates, weekStartOf } from "@/lib/workshops/dates";
 import { DAY_FULL, Session, staffChangeLabel } from "@/lib/workshops/types";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
-import { dutyText, instructorsLine } from "@/lib/workshops/duties";
+import { instructorsLine } from "@/lib/workshops/duties";
+import { FOOD_NOTE, dutyUnits, foodLines, foodText } from "@/lib/workshops/foodDuty";
 import { BOARD, BoardHeading, ScheduleBoard } from "@/components/workshops/ScheduleBoard";
 import { btnGhost, btnPrimary, fieldCls } from "@/components/workshops/Dialog";
 
@@ -34,7 +35,7 @@ export default function DaySharePage() {
   const sharing = useRef(false); // one image per tap, even if the button is pressed twice
   // A day, or the Sunday-to-Saturday week that contains it.
   const dates = useMemo(() => (range === "day" ? [date] : weekDates(weekStartOf(parseISO(date)))), [date, range]);
-  const { refs, workshops, closures, patients, duties, absences, sessions: built, loading } = useScheduleData(dates);
+  const { refs, workshops, closures, patients, duties, foodDuties, absences, sessions: built, loading } = useScheduleData(dates);
 
   const program = refs?.programs.find(p => p.id === programId);
   const programGroups = useMemo(() => refs?.groups.filter(g => g.programId === programId) || [], [refs, programId]);
@@ -74,6 +75,8 @@ export default function DaySharePage() {
 
   const title = [program?.name || "כל התוכניות", group?.name].filter(Boolean).join(" · ");
   const instructorsOf = (d: string) => (refs ? instructorsLine(program ? [program] : refs.programs, d, duties, refs.staff) : undefined);
+  const units = refs ? dutyUnits(program ? [program] : refs.programs, refs.groups, groupId ? [groupId] : []) : [];
+  const foodOf = (d: string) => foodLines(units, d, foodDuties, patients, closures, built);
   const dayName = (d: string) => `יום ${DAY_FULL[dayOf(d)]} ${shortDate(d)}`;
   const dayTitle = range === "day" ? dayName(date) : `שבוע ${shortDate(dates[0])} – ${shortDate(dates[6])}`;
 
@@ -89,13 +92,13 @@ export default function DaySharePage() {
       if (range === "week") lines.push(`${i ? "\n" : ""}*${dayName(day.date)}*`);
       if (day.closure) lines.push(day.closure.reason || "אין פעילות");
       else if (instructorsOf(day.date)) lines.push(instructorsOf(day.date)!);
+      if (!day.closure) foodOf(day.date).forEach(l => lines.push(`🍽️ *${foodText(l)}*`));
       const shown = day.list.filter(s => forStaff || withStaffEvents || s.audience !== "staff");
       const line = (s: Session, perGroup: boolean) => {
         const shared = perGroup && !s.band && s.groupIds.length !== 1;
         const extra = [forStaff && !s.fixedBlock ? staffOf(s) : "", roomOf(s.locationId), !group && !perGroup ? groupsOf(s) : ""].filter(Boolean).join(" · ");
         const ch = changeText(s);
         lines.push(`${s.start}–${s.end}  ${s.workshopName}${shared ? " (משותף)" : ""}${extra ? ` (${extra})` : ""}${ch ? ` — *${ch}*` : ""}`);
-        if (s.duty) lines.push(`   ${dutyText(s.duty)}`);
         const own = withNames ? ownNames(s) : [];
         if (own.length) lines.push(`   משתתפים (${own.length}): ${own.join(", ")}`);
       };
@@ -109,6 +112,7 @@ export default function DaySharePage() {
         });
       } else shown.forEach(s => line(s, false));
     });
+    if (byDay.some(day => !day.closure && foodOf(day.date).length)) lines.push("", FOOD_NOTE);
     return lines.join("\n");
   };
 
@@ -202,7 +206,7 @@ export default function DaySharePage() {
             <BoardHeading title={title} sub={headTitle} />
             <ScheduleBoard staff={refs.staff} locations={refs.locations} groupOrder={programGroups.map(g => g.id)}
               namesOf={withNames ? ownNames : undefined}
-              days={byDay.map(day => ({ date: day.date, closure: day.closure, sessions: day.list.filter(s => withStaffEvents || s.audience !== "staff"), notes: day.closure ? [] : [instructorsOf(day.date) || ""], away: awayOn(day.date) }))}
+              days={byDay.map(day => ({ date: day.date, closure: day.closure, sessions: day.list.filter(s => withStaffEvents || s.audience !== "staff"), notes: day.closure ? [] : [instructorsOf(day.date) || ""], away: awayOn(day.date), food: foodOf(day.date) }))}
               empty={`אין פעילות מתוכננת ${range === "week" ? "בשבוע זה" : "ליום זה"}.`} />
           </div>
           </div>

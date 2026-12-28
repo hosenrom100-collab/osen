@@ -12,6 +12,8 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 import { AttendanceItem } from "@/components/admin/attendance/AttendanceItem";
 import { AttendanceDetailSheet } from "@/components/admin/attendance/AttendanceDetailSheet";
+import { FoodDutyCard } from "@/components/workshops/FoodDutyCard";
+import { weekOf } from "@/lib/workshops/foodDuty";
 import { useAuth } from "@/context/AuthContext";
 import { AttendanceEntry, countEntries, entryFromDoc } from "@/lib/attendance/model";
 import { loadDayAttendance, saveDayEntry, StoredDay } from "@/lib/attendance/data";
@@ -30,9 +32,11 @@ interface Patient {
   hosenType: string;
   status?: string;
   fullName?: string;
+  startDate?: string;
+  endDate?: string;
 }
 interface Group { id: string; name: string; programId?: string }
-interface SelectionItem { id: string; name: string; type: 'program' | 'group'; activeDays?: number[] }
+interface SelectionItem { id: string; name: string; type: 'program' | 'group'; activeDays?: number[]; programId?: string }
 interface AttendanceRecord { [patientId: string]: StoredDay }
 const UNSET: StoredDay = { ...entryFromDoc(undefined), docIds: [] };
 
@@ -192,7 +196,7 @@ function AttendancePageContent() {
           items.push({ id: p.id, name: p.name, type: 'program', activeDays: p.activeDays });
         } else {
           pGroups.forEach(g => {
-            items.push({ id: g.id, name: `${p.name} - ${g.name}`, type: 'group', activeDays: p.activeDays });
+            items.push({ id: g.id, name: `${p.name} - ${g.name}`, type: 'group', activeDays: p.activeDays, programId: p.id });
           });
         }
       });
@@ -564,6 +568,18 @@ function AttendancePageContent() {
               <p role="alert" className="rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs font-bold px-3 py-2">
                 {saveError}
               </p>
+            )}
+
+            {selectedItem && (
+              <FoodDutyCard key={`${selectedItem.id}_${weekOf(selectedDate)}`}
+                unit={{ id: selectedItem.id, programId: selectedItem.programId || selectedItem.id, isGroup: selectedItem.type === "group", name: selectedItem.name, label: "", activeDays: selectedItem.activeDays || [] }}
+                date={selectedDate} userId={user?.uid}
+                // The list is already this group's, whichever field links the participant to it.
+                patients={patients.map(p => {
+                  const parts = (p.fullName || "").trim().split(/\s+/);
+                  return { id: p.id, firstName: (p.firstName || parts[0] || "").trim(), lastName: (p.lastName || parts.slice(1).join(" ")).trim(), programIds: [selectedItem.id], groupIds: [selectedItem.id], startDate: p.startDate, endDate: p.endDate };
+                })}
+                absentIds={patients.filter(p => attendance[p.id]?.status === "absent").map(p => p.id)} />
             )}
 
             {/* Search */}

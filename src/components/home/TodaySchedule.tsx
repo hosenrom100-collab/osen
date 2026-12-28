@@ -13,6 +13,8 @@ import { DAY_FULL, Session, STAFF_ROLES, canMarkSessionAttendance } from "@/lib/
 import { SessionAttendanceSheet } from "@/components/workshops/SessionAttendanceSheet";
 import { useScheduleData } from "@/lib/workshops/useScheduleData";
 import { instructorsLine } from "@/lib/workshops/duties";
+import { dutyUnits, foodLines, weekOf } from "@/lib/workshops/foodDuty";
+import { FoodDutyDialog } from "@/components/workshops/FoodDutyDialog";
 import { dayOf } from "@/lib/workshops/dates";
 import { useAbsenceMarks } from "@/lib/attendance/useAbsenceMarks";
 import { opensAttendance } from "@/lib/workshops/attendanceEntry";
@@ -29,10 +31,11 @@ export function TodaySchedule() {
   const { user, isManager, role, roles } = useAuth();
   const canMark = canMarkSessionAttendance(role, roles);
   const [attending, setAttending] = useState<Session | null>(null);
+  const [foodFor, setFoodFor] = useState<string | null>(null); // the group whose food duty is being set
   const [offset, setOffset] = useState(0);
   const date = toISO(addDays(new Date(), offset));
   const dates = useMemo(() => [date], [date]);
-  const { refs, workshops, closures, absences, patients, duties, sessions: built, loading, reload } = useScheduleData(dates);
+  const { refs, workshops, closures, absences, patients, duties, foodDuties, sessions: built, loading, reload } = useScheduleData(dates);
   // Participants marked away (in the session or for the whole day), same as the full calendar.
   const { reload: reloadAbsent } = useAbsenceMarks(dates, !!user && canMark);
   const [pref, setPref] = useState<Pref>(EMPTY);
@@ -68,6 +71,8 @@ export function TodaySchedule() {
   const program = refs.programs.find(p => p.id === pref.programId);
   const groups = refs.groups.filter(g => g.programId === pref.programId);
   const instructors = instructorsLine(program ? [program] : refs.programs, date, duties, refs.staff);
+  const units = dutyUnits(program ? [program] : refs.programs, refs.groups, pref.groupId ? [pref.groupId] : []);
+  const foodUnit = units.find(u => u.id === foodFor);
   const closure = closures.find(c => c.date === date && (c.programIds.length === 0 || !pref.programId || c.programIds.includes(pref.programId)));
   const wById = new Map(workshops.map(w => [w.id, w]));
   const away = new Set(absences.filter(a => a.date === date).map(a => a.userId));
@@ -111,7 +116,9 @@ export function TodaySchedule() {
       <div className="p-3">
         {/* The same לוז board as the calendar; an activity with an attendance check opens it. */}
         <ScheduleBoard today={offset === 0 ? date : undefined} staff={refs.staff} locations={refs.locations} groupOrder={groups.map(g => g.id)}
-          days={[{ date, sessions, closure: closure || null, notes: closure ? [] : [instructors || "", awayNames.length ? `בהיעדרות: ${awayNames.join(", ")}` : ""] }]}
+          days={[{ date, sessions, closure: closure || null, notes: closure ? [] : [instructors || "", awayNames.length ? `בהיעדרות: ${awayNames.join(", ")}` : ""],
+            food: foodLines(units, date, foodDuties, patients, closures, built, canMark && !!program) }]}
+          onFood={canMark ? setFoodFor : undefined}
           onOpen={s => setAttending(s)}
           canOpen={s => opensAttendance(s, s.fixedBlock || !s.hasParticipants ? 0 : participantsOf(s, wById.get(s.workshopId), patients).length, canMark)} />
       </div>
@@ -120,6 +127,7 @@ export function TodaySchedule() {
         <Link href={`/schedule?${pref.programId ? `program=${pref.programId}&` : ""}${pref.groupId ? `group=${pref.groupId}&` : ""}view=day`} className="text-[var(--primary)] flex items-center gap-0.5 hover:underline">ליומן המלא <ChevronLeft className="w-3 h-3" /></Link>
         {isManager && <Link href={`/schedule/day?date=${date}${pref.programId ? `&program=${pref.programId}` : ""}${pref.groupId ? `&group=${pref.groupId}` : ""}`} className="text-[var(--foreground)]/60 hover:underline">שיתוף לוז היום</Link>}
       </div>
+      {foodUnit && <FoodDutyDialog unit={foodUnit} weekStart={weekOf(date)} patients={patients} userId={user?.uid} onClose={() => setFoodFor(null)} onSaved={() => { setFoodFor(null); reload(); }} />}
       {attending && (
         <SessionAttendanceSheet
           key={attending.changeId}

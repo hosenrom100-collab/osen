@@ -32,7 +32,9 @@ import { monthGridDates, rangeDates, toISO, weekDates, weekStartOf, shortDate, d
 import { MonthGrid } from "@/components/workshops/MonthGrid";
 import { WorkshopPanel } from "@/components/workshops/WorkshopPanel";
 import { Closure, DAY_FULL, DAY_SHORT, Program, Session, STAFF_ROLES, canMarkSessionAttendance } from "@/lib/workshops/types";
-import { instructorsLine, isBreakfast } from "@/lib/workshops/duties";
+import { instructorsLine } from "@/lib/workshops/duties";
+import { dutyUnits, foodLines, weekOf } from "@/lib/workshops/foodDuty";
+import { FoodDutyDialog } from "@/components/workshops/FoodDutyDialog";
 import { DutyDialog } from "@/components/workshops/DutyDialog";
 
 // The calendar is always shown on white, whatever the app theme is.
@@ -73,7 +75,7 @@ export default function SchedulePage() {
   const monthKey = pickedDay.slice(0, 7);
   // The range on screen: a week (also behind the day view), or whole weeks covering a month.
   const dates = useMemo(() => (view === "month" ? monthGridDates(`${monthKey}-01`) : weekDates(weekStart)), [view, monthKey, weekStart]);
-  const { refs, types, workshops, changes, closures, absences, patients, duties, sessions: all, loading, reload: load } = useScheduleData(dates);
+  const { refs, types, workshops, changes, closures, absences, patients, duties, foodDuties, sessions: all, loading, reload: load } = useScheduleData(dates);
   const [mode, setMode] = useState<Mode>(() => readSaved<Mode>("mode", "program"));
   const [onlyMine, setOnlyMine] = useState(false);
   // A link (?program=…&group=…&view=day) wins over what this browser remembered.
@@ -108,7 +110,8 @@ export default function SchedulePage() {
     return () => mq.removeEventListener("change", on);
   }, []);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
-  const [dutyFor, setDutyFor] = useState<{ programId: string; date: string; groupIds?: string[] } | null>(null);
+  const [dutyFor, setDutyFor] = useState<{ programId: string; date: string } | null>(null);
+  const [foodFor, setFoodFor] = useState<{ unitId: string; date: string } | null>(null);
   const [showShift, setShowShift] = useState(false);
   // Saved combinations of programs ("morning: A + B"), kept on the person's account so they follow them between computers.
   const [sets, setSets] = useState<ProgramSet[]>(() => readSaved<ProgramSet[]>("sets", []));
@@ -355,7 +358,7 @@ export default function SchedulePage() {
     keys.current = e => {
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      if (editing || creating || showCopy || showShift || series || settingsFor || dutyFor || showChanges || showClosures || showTypes || showHelp) return;
+      if (editing || creating || showCopy || showShift || series || settingsFor || dutyFor || foodFor || showChanges || showClosures || showTypes || showHelp) return;
       const k = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
         if (!isManager) return;
@@ -392,12 +395,12 @@ export default function SchedulePage() {
   const common = {
     // Ctrl+C copies the activity under the pointer (managers), Ctrl+V pastes it as a new one.
     onHover: (s: Session | null) => { hovered.current = s; },
-    // Breakfast opens the day's duty picker, another fixed meal/break its program's schedule settings; everything else opens the session.
-    onOpen: (s: Session) => (s.fixedBlock ? (isManager && (isBreakfast(s) ? setDutyFor({ programId: s.programId, date: s.date, groupIds: s.groupIds }) : setSettingsFor(s.programId))) : setEditing({ session: s })),
+    // A fixed meal/break opens its program's schedule settings; everything else opens the session.
+    onOpen: (s: Session) => (s.fixedBlock ? (isManager && setSettingsFor(s.programId)) : setEditing({ session: s })),
   };
   // Search: names of the session, people, room, groups and participants; what does not match fades.
   const needle = query.trim().toLowerCase();
-  const matches = (s: Session) => [s.workshopName, s.note, ...(s.duty || []), roomOf(s.locationId), ...s.staffIds.map(nameOf), groupsOf(s.groupIds), ...(s.fixedBlock || !s.hasParticipants ? [] : firstNames(participantsOf(s, workshopById.get(s.workshopId), patients)))]
+  const matches = (s: Session) => [s.workshopName, s.note, roomOf(s.locationId), ...s.staffIds.map(nameOf), groupsOf(s.groupIds), ...(s.fixedBlock || !s.hasParticipants ? [] : firstNames(participantsOf(s, workshopById.get(s.workshopId), patients)))]
     .some(v => !!v && v.toLowerCase().includes(needle));
   const hits = needle ? sessions.filter(matches).length : 0;
   // How many cancelled sessions are hidden in what is on screen (shown next to the menu option).
@@ -405,12 +408,14 @@ export default function SchedulePage() {
   const cancelledCount = showCancelled ? 0 : all.filter(s => s.kind === "cancelled" && shownDates.has(s.date) && (!programSel.length || programSel.includes(s.programId))).length;
   // The day's duty instructor(s), in each day's footer.
   const instructorsNote = (date: string) => instructorsLine(shownPrograms, date, duties, refs.staff);
+  const units = dutyUnits(shownPrograms, refs.groups, groupSel);
+  const foodUnit = foodFor ? units.find(u => u.id === foodFor.unitId) : undefined;
   const currentProgram = onlyProgram ? programOf(onlyProgram) : undefined;
   // The days on the board (week or day view). A search hides what does not match (the board has no faded state).
   const boardDays = view === "month" ? [] : (view === "week" ? days.map(d => dates[d]) : [selectedDay]).map(date => {
     const reason = closedFor(onlyProgram ?? null, date);
     const list = sessions.filter(s => s.date === date && (view === "week" || rows.some(r => r.match(s))) && (needle === "" || matches(s)));
-    return { date, sessions: list, closure: reason ? { reason } : null, notes: [instructorsNote(date) || ""] };
+    return { date, sessions: list, closure: reason ? { reason } : null, notes: [instructorsNote(date) || ""], food: foodLines(units, date, foodDuties, patients, closures, all, canMarkAttendance && !!onlyProgram) };
   }).filter(d => view === "day" || d.sessions.length || d.closure);
   // The printed heading, as on the shared לוז: "לו״ז <program · group>" and the dates.
   const printTitle = [
@@ -509,7 +514,7 @@ export default function SchedulePage() {
                       <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setShowTypes(true); }}>סוגי פעילות</button></li>
                       <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setSeries({}); }}>ימי פעילות קבועים</button></li>
                       <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setShowClosures(true); }}>ימים ללא פעילות</button></li>
-                      {currentProgram && <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setDutyFor({ programId: currentProgram.id, date: selectedDay, groupIds: groupSel }); }}>תורנים ליום ({dayLabel})</button></li>}
+                      {currentProgram && <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setDutyFor({ programId: currentProgram.id, date: selectedDay }); }}>מדריך תורן ליום ({dayLabel})</button></li>}
                       {currentProgram && <li><button className="w-full text-right px-3 py-2 hover:bg-[var(--foreground)]/5" onClick={() => { setMenuOpen(false); setSettingsFor(currentProgram.id); }}>הגדרות לוז: {currentProgram.name}</button></li>}
                       <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href="/admin/workshops">ניהול סדנאות</Link></li>
                       <li><Link className="block px-3 py-2 hover:bg-[var(--foreground)]/5" href="/admin/spaces">ניהול מרחבים</Link></li>
@@ -568,6 +573,7 @@ export default function SchedulePage() {
               days={boardDays}
               empty={needle ? "לא נמצאו פעילויות." : view === "week" ? "אין פעילות מתוכננת בשבוע זה." : "אין פעילות מתוכננת ליום זה."}
               onOpen={s => common.onOpen(s)} onHover={common.onHover}
+              onFood={canMarkAttendance ? (unitId, date) => setFoodFor({ unitId, date }) : undefined}
               onDay={view === "week" ? d => { jumpTo(parseISO(d)); setView("day"); } : undefined}
               dayAction={isManager ? d => (
                 <button onClick={() => setCreating({ date: d, programId: onlyProgram })} aria-label={`אירוע חדש ב-${shortDate(d)}`} title="אירוע חדש"
@@ -644,9 +650,13 @@ export default function SchedulePage() {
           <ProgramScheduleSettings program={programOf(settingsFor)!} groups={refs.groups} locations={refs.locations} types={types} onClose={() => setSettingsFor(null)} onSaved={() => { setSettingsFor(null); load(); }} />
         )}
         {dutyFor && (
-          <DutyDialog programId={dutyFor.programId} date={dutyFor.date} groupIds={dutyFor.groupIds} programName={programOf(dutyFor.programId)?.name || ""} accent={programHue(programOf(dutyFor.programId))}
-            patients={patients} staff={refs.staff} duties={duties} userId={user?.uid}
+          <DutyDialog programId={dutyFor.programId} date={dutyFor.date} programName={programOf(dutyFor.programId)?.name || ""} accent={programHue(programOf(dutyFor.programId))}
+            staff={refs.staff} duties={duties} userId={user?.uid}
             onClose={() => setDutyFor(null)} onSaved={() => { setDutyFor(null); load(); }} onSettings={() => { setSettingsFor(dutyFor.programId); setDutyFor(null); }} />
+        )}
+        {foodFor && foodUnit && (
+          <FoodDutyDialog unit={foodUnit} weekStart={weekOf(foodFor.date)} patients={patients} userId={user?.uid}
+            onClose={() => setFoodFor(null)} onSaved={() => { setFoodFor(null); load(); }} />
         )}
         {showShift && (
           <DayShiftDialog date={selectedDay} userId={user?.uid} scopeLabel={currentProgram ? currentProgram.name : "כל התוכניות"}
