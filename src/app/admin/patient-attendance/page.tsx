@@ -574,12 +574,11 @@ function AttendancePageContent() {
               <FoodDutyCard key={`${selectedItem.id}_${weekOf(selectedDate)}`}
                 unit={{ id: selectedItem.id, programId: selectedItem.programId || selectedItem.id, isGroup: selectedItem.type === "group", name: selectedItem.name, label: "", activeDays: selectedItem.activeDays || [] }}
                 date={selectedDate} userId={user?.uid}
-                // The list is already this group's, whichever field links the participant to it.
+                // The list is already this group's, whichever field links the participant to it. Stay dates are left out
+                // on purpose: whoever is on this screen can be picked, even when the dates on their file are off.
                 patients={patients.map(p => {
                   const parts = (p.fullName || "").trim().split(/\s+/);
-                  // Marked present means here, whatever the stay dates say.
-                  const here = attendance[p.id]?.status === "present";
-                  return { id: p.id, firstName: (p.firstName || parts[0] || "").trim(), lastName: (p.lastName || parts.slice(1).join(" ")).trim(), programIds: [selectedItem.id], groupIds: [selectedItem.id], startDate: here ? undefined : p.startDate, endDate: here ? undefined : p.endDate };
+                  return { id: p.id, firstName: (p.firstName || parts[0] || "").trim(), lastName: (p.lastName || parts.slice(1).join(" ")).trim(), programIds: [selectedItem.id], groupIds: [selectedItem.id] };
                 })}
                 absentIds={patients.filter(p => attendance[p.id]?.status === "absent").map(p => p.id)} />
             )}
