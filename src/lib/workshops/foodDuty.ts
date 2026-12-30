@@ -41,10 +41,13 @@ export function dutyUnits(programs: Program[], groups: Group[], groupIds: string
   }));
 }
 
-/** Who can be on duty: the unit's participants whose stay touches the given dates. */
-export const foodCandidates = (unit: Pick<DutyUnit, "id" | "isGroup">, patients: PatientLite[], from: string, to: string) =>
+/**
+ * Who can be on duty: the unit's active participants whose stay touches the given dates. An end date that has already
+ * passed is ignored: whoever is still active has stayed on, and the date just was not extended yet.
+ */
+export const foodCandidates = (unit: Pick<DutyUnit, "id" | "isGroup">, patients: PatientLite[], from: string, to: string, today = toISO(new Date())) =>
   patients.filter(p => (unit.isGroup ? p.groupIds : p.programIds).includes(unit.id) &&
-    (!p.startDate || p.startDate <= to) && (!p.endDate || p.endDate >= from));
+    (!p.startDate || p.startDate <= to) && (!p.endDate || p.endDate >= from || p.endDate < today));
 
 /** Who is on duty on a date: `baseId` was picked for the week, `id` actually serves (differs when replaced that day). */
 export const onDuty = (duty: FoodDuty | undefined, date: string) =>

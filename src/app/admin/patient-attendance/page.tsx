@@ -577,7 +577,9 @@ function AttendancePageContent() {
                 // The list is already this group's, whichever field links the participant to it.
                 patients={patients.map(p => {
                   const parts = (p.fullName || "").trim().split(/\s+/);
-                  return { id: p.id, firstName: (p.firstName || parts[0] || "").trim(), lastName: (p.lastName || parts.slice(1).join(" ")).trim(), programIds: [selectedItem.id], groupIds: [selectedItem.id], startDate: p.startDate, endDate: p.endDate };
+                  // Marked present means here, whatever the stay dates say.
+                  const here = attendance[p.id]?.status === "present";
+                  return { id: p.id, firstName: (p.firstName || parts[0] || "").trim(), lastName: (p.lastName || parts.slice(1).join(" ")).trim(), programIds: [selectedItem.id], groupIds: [selectedItem.id], startDate: here ? undefined : p.startDate, endDate: here ? undefined : p.endDate };
                 })}
                 absentIds={patients.filter(p => attendance[p.id]?.status === "absent").map(p => p.id)} />
             )}

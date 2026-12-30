@@ -69,8 +69,14 @@ test("text of the last turn", () => {
 test("only the group's own participants, during their stay", () => {
   const [g1] = dutyUnits([program], groups);
   const list = [person("a", "אבי"), person("x", "אחר", { groupIds: ["g2"] }), person("l", "עזב", { endDate: "2026-10-17" }), person("n", "חדש", { startDate: TUE })];
-  assert.deepEqual(foodCandidates(g1, list, W3, "2026-10-24").map(p => p.id), ["a", "n"]);
-  assert.deepEqual(foodCandidates(g1, list, MON, MON).map(p => p.id), ["a"]);
+  assert.deepEqual(foodCandidates(g1, list, W3, "2026-10-24", "2026-10-15").map(p => p.id), ["a", "n"]);
+  assert.deepEqual(foodCandidates(g1, list, MON, MON, "2026-10-15").map(p => p.id), ["a"]);
+});
+
+test("still active after the end date: stayed on, so still in line", () => {
+  const [g1] = dutyUnits([program], groups);
+  const list = [person("l", "נשאר", { endDate: "2026-10-17" })];
+  assert.deepEqual(foodCandidates(g1, list, MON, MON, MON).map(p => p.id), ["l"]);
 });
 
 test("a program without groups is one rota; labels only when needed", () => {
